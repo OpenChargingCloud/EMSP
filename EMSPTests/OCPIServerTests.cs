@@ -29,6 +29,7 @@ using org.GraphDefined.Vanaheimr.Hermod.WebSocket;
 using cloud.charging.open.EMSP.Configuration;
 
 using cloud.charging.open.protocols.WWCP.Node.Logins;
+using cloud.charging.open.protocols.WWCP.Node.Configuration;
 using cloud.charging.open.protocols.WWCP.Node.TestKit;
 using cloud.charging.open.protocols.WWCP.Node.Connections;
 
@@ -88,7 +89,7 @@ namespace cloud.charging.open.EMSP.Tests
         public void TheSection_IsOffAndAtItsOwnPort_WhereItSaysNothing()
         {
 
-            var effective = new OCPIServerConfiguration().Effective();
+            var effective = new MessageServerConfiguration().Effective(EMSP.DefaultWebSocketPort);
 
             Assert.Multiple(() => {
                 Assert.That(effective.IsEnabled,             Is.False);
@@ -189,7 +190,7 @@ namespace cloud.charging.open.EMSP.Tests
 
             await emsp.Start();
 
-            Assert.That(emsp.OCPIServerRunning, Is.True, "The WebSocket server of OCPI is switched on in the file, and not running.");
+            Assert.That(emsp.OCPIServer.Running, Is.True, "The WebSocket server of OCPI is switched on in the file, and not running.");
 
             return emsp;
 
@@ -210,7 +211,7 @@ namespace cloud.charging.open.EMSP.Tests
         {
 
             var client = new WebSocketClient(
-                             URL.Parse($"ws://127.0.0.1:{EMSP.OCPIServerSettings.TCPPort}/{Login}"),
+                             URL.Parse($"ws://127.0.0.1:{EMSP.OCPIServer.Settings.TCPPort}/{Login}"),
                              HTTPAuthentication:     HTTPBasicAuthentication.Create(Login, Password),
                              SecWebSocketProtocols:  [ Subprotocol ]
                          );
@@ -238,11 +239,11 @@ namespace cloud.charging.open.EMSP.Tests
             var emsp     = await StartAnEMSPThatLetsCPOsIn();
             var password = RandomExtensions.RandomString(32);
 
-            Assert.That(emsp.WebSocketLogins.TrySetPasswordAuthentication(User_Id.Parse("cpo01"), password, null, I18NString.Create("tests"), out var error),
+            Assert.That(emsp.OCPIServer.Logins.TrySetPasswordAuthentication(User_Id.Parse("cpo01"), password, null, I18NString.Create("tests"), out var error),
                         Is.True, error);
 
             Assert.That(emsp.Connections.TryAddConnection(I18NString.Create("The CPO, connecting"),
-                                                          URL.Parse($"ws://127.0.0.1:{emsp.OCPIServerSettings.TCPPort}/cpo01"),
+                                                          URL.Parse($"ws://127.0.0.1:{emsp.OCPIServer.Settings.TCPPort}/cpo01"),
                                                           "CPO", true, null, null,
                                                           out var inbound, out error,
                                                           Inbound:      true,
@@ -290,11 +291,11 @@ namespace cloud.charging.open.EMSP.Tests
             var emsp     = await StartAnEMSPThatLetsCPOsIn();
             var password = RandomExtensions.RandomString(32);
 
-            Assert.That(emsp.WebSocketLogins.TrySetPasswordAuthentication(User_Id.Parse("cpo03"), password, null, I18NString.Create("tests"), out var error),
+            Assert.That(emsp.OCPIServer.Logins.TrySetPasswordAuthentication(User_Id.Parse("cpo03"), password, null, I18NString.Create("tests"), out var error),
                         Is.True, error);
 
             Assert.That(emsp.Connections.TryAddConnection(I18NString.Create("The CPO, connecting"),
-                                                          URL.Parse($"ws://127.0.0.1:{emsp.OCPIServerSettings.TCPPort}/cpo03"),
+                                                          URL.Parse($"ws://127.0.0.1:{emsp.OCPIServer.Settings.TCPPort}/cpo03"),
                                                           "CPO", true, null, null,
                                                           out _, out error,
                                                           Inbound:      true,
@@ -335,7 +336,7 @@ namespace cloud.charging.open.EMSP.Tests
             var emsp     = await StartAnEMSPThatLetsCPOsIn();
             var password = RandomExtensions.RandomString(32);
 
-            Assert.That(emsp.WebSocketLogins.TrySetPasswordAuthentication(User_Id.Parse("cpo02"), password, null, I18NString.Create("tests"), out var error),
+            Assert.That(emsp.OCPIServer.Logins.TrySetPasswordAuthentication(User_Id.Parse("cpo02"), password, null, I18NString.Create("tests"), out var error),
                         Is.True, error);
 
             var (client, response) = await ConnectAs(emsp, "cpo02", password, OCPIWireNames.SubprotocolOf("2.2.1"));

@@ -336,8 +336,8 @@ namespace cloud.charging.open.EMSP
             #region The CPOs that connect over a WebSocket or over SSH
 
             // After OCPI, because the versions its servers speak are the ones
-            // this EMSP speaks; nothing listens yet - OnListening does. See
-            // EMSP.OCPIServer.cs.
+            // this EMSP speaks; nothing listens yet - the node starts it once
+            // the web interface listens. See EMSP.OCPIServer.cs.
             BuildOCPIServer(configuration.OCPIServer);
 
             #endregion
@@ -357,19 +357,6 @@ namespace cloud.charging.open.EMSP
         #endregion
 
 
-        #region (protected override) OnListening()
-
-        /// <summary>
-        /// The WebSocket port of OCPI, once the web interface has its own -
-        /// before this EMSP calls itself started, so that a port that can not
-        /// be had ends the start.
-        /// </summary>
-        protected override Task OnListening()
-
-            => StartOCPIServer();
-
-        #endregion
-
         #region (protected override) OnStarted()
 
         /// <summary>
@@ -385,31 +372,9 @@ namespace cloud.charging.open.EMSP
                         $"{RemotePartyCount} partner(s), {TokenCount} token(s)).",
                         "ocpi");
 
-            // The CPOs this EMSP connects to over OCPI: connected to once it is
-            // up, and not waited for - see EMSP.OCPIServer.cs.
-            return ConnectToTheCPOs();
-
-        }
-
-        #endregion
-
-        #region (protected override) OnStopping()
-
-        /// <summary>
-        /// What this EMSP connected to is hung up on, and the WebSocket server of
-        /// OCPI stops, before the web interface does.
-        /// </summary>
-        protected override async Task OnStopping()
-        {
-
-            try
-            {
-                await HangUpOnTheCPOs();
-            }
-            finally
-            {
-                await StopOCPIServer();
-            }
+            // The CPOs this EMSP connects to over OCPI are connected to by the
+            // node, once it is up - see EMSP.OCPIServer.cs.
+            return Task.CompletedTask;
 
         }
 

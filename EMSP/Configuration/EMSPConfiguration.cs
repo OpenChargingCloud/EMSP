@@ -53,7 +53,7 @@ namespace cloud.charging.open.EMSP.Configuration
     /// <param name="OCPIServer">The WebSocket server a CPO connects to for OCPI over a WebSocket or over SSH: its "webSocketServer" section.</param>
     public sealed record EMSPConfiguration(OCPIConfiguration?        OCPI         = null,
                                            ContractsConfiguration?   Contracts    = null,
-                                           OCPIServerConfiguration?  OCPIServer   = null)
+                                           MessageServerConfiguration?  OCPIServer   = null)
     {
 
         #region Properties
@@ -134,18 +134,18 @@ namespace cloud.charging.open.EMSP.Configuration
 
             #region The WebSocket server of OCPI
 
-            OCPIServerConfiguration? ocpiServer = null;
+            MessageServerConfiguration? ocpiServer = null;
 
-            if (JSON[OCPIServerConfiguration.SectionName] is JToken ocpiServerToken && ocpiServerToken.Type != JTokenType.Null)
+            if (JSON[MessageServerConfiguration.DefaultSectionName] is JToken ocpiServerToken && ocpiServerToken.Type != JTokenType.Null)
             {
 
                 if (ocpiServerToken is not JObject ocpiServerJSON)
                 {
-                    Error = $"'{OCPIServerConfiguration.SectionName}' must be a JSON object.";
+                    Error = $"'{MessageServerConfiguration.DefaultSectionName}' must be a JSON object.";
                     return false;
                 }
 
-                if (!OCPIServerConfiguration.TryParse(ocpiServerJSON, out ocpiServer, out Error))
+                if (!MessageServerConfiguration.TryParse(ocpiServerJSON, MessageServerConfiguration.DefaultSectionName, out ocpiServer, out Error))
                     return false;
 
             }
@@ -176,7 +176,7 @@ namespace cloud.charging.open.EMSP.Configuration
                 json.Add(ContractsConfiguration.SectionName, Contracts.ToJSON());
 
             if (OCPIServer is not null)
-                json.Add(OCPIServerConfiguration.SectionName, OCPIServer.ToJSON());
+                json.Add(MessageServerConfiguration.DefaultSectionName, OCPIServer.ToJSON());
 
             return json;
 

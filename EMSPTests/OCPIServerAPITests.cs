@@ -195,7 +195,7 @@ namespace cloud.charging.open.EMSP.Tests
 
             var (status, added) = await Post(Admin, "api/v1/configuration/connections", new {
                                                         description     = new { en = "The CPO, connecting" },
-                                                        url             = $"ws://127.0.0.1:{EMSP.OCPIServerSettings.TCPPort}/{Name}",
+                                                        url             = $"ws://127.0.0.1:{EMSP.OCPIServer.Settings.TCPPort}/{Name}",
                                                         connectionType  = "CPO",
                                                         autoConnect     = true,
                                                         inbound         = true,
@@ -221,7 +221,7 @@ namespace cloud.charging.open.EMSP.Tests
         {
 
             Assert.That(EMSP.Connections.TryAddConnection(I18NString.Create("The CPO, connecting"),
-                                                          URL.Parse($"ws://127.0.0.1:{EMSP.OCPIServerSettings.TCPPort}/{Name}"),
+                                                          URL.Parse($"ws://127.0.0.1:{EMSP.OCPIServer.Settings.TCPPort}/{Name}"),
                                                           "CPO", true, null, null,
                                                           out var id, out var error,
                                                           Inbound:      true,
@@ -292,7 +292,7 @@ namespace cloud.charging.open.EMSP.Tests
             Assert.That(status,                             Is.EqualTo(HttpStatusCode.OK), pinned.ToString());
             Assert.That(pinned["keyPin"]?.Value<String>(),  Is.EqualTo(pin).IgnoreCase);
 
-            Assert.That(emsp!.WebSocketLogins.TryGet(User_Id.Parse("cpo-01"), out var login), Is.True);
+            Assert.That(emsp!.OCPIServer.Logins.TryGet(User_Id.Parse("cpo-01"), out var login), Is.True);
 
             Assert.Multiple(() => {
                 Assert.That(login!.HasPassword,  Is.True);
@@ -307,7 +307,7 @@ namespace cloud.charging.open.EMSP.Tests
             (status, var off) = await Put(admin, "api/v1/configuration/ocpi-server/logins/cpo-01", new { enabled = false });
 
             Assert.That(status, Is.EqualTo(HttpStatusCode.OK), off.ToString());
-            Assert.That(emsp.WebSocketLogins.TryGet(User_Id.Parse("cpo-01"), out login) && !login.Enabled, Is.True);
+            Assert.That(emsp.OCPIServer.Logins.TryGet(User_Id.Parse("cpo-01"), out login) && !login.Enabled, Is.True);
 
             (status, var marked) = await Put(admin, "api/v1/configuration/ocpi-server/logins/cpo-01", new { gateway = true });
 
@@ -332,7 +332,7 @@ namespace cloud.charging.open.EMSP.Tests
             (status, var forgotten) = await Delete(admin, "api/v1/configuration/ocpi-server/logins/cpo-01");
 
             Assert.That(status,                                                       Is.EqualTo(HttpStatusCode.OK), forgotten.ToString());
-            Assert.That(emsp.WebSocketLogins.TryGet(User_Id.Parse("cpo-01"), out _),  Is.False);
+            Assert.That(emsp.OCPIServer.Logins.TryGet(User_Id.Parse("cpo-01"), out _),  Is.False);
 
             (status, var removed) = await Post(admin, "api/v1/configuration/connections/remove", new { id = connectionId });
 
@@ -385,7 +385,7 @@ namespace cloud.charging.open.EMSP.Tests
             Assert.That(status, Is.EqualTo(HttpStatusCode.Forbidden), connection.ToString());
 
             Assert.Multiple(() => {
-                Assert.That(emsp!.WebSocketLogins.TryGet(User_Id.Parse("cpo-01"), out _), Is.False);
+                Assert.That(emsp!.OCPIServer.Logins.TryGet(User_Id.Parse("cpo-01"), out _), Is.False);
                 Assert.That(emsp.Connections.Connections,                                Is.Empty);
             });
 
@@ -407,7 +407,7 @@ namespace cloud.charging.open.EMSP.Tests
 
             await emsp.Start();
 
-            Assert.That(emsp.OCPIServerRunning, Is.True);
+            Assert.That(emsp.OCPIServer.Running, Is.True);
 
             using var admin    = await SignedInAs(User_Id.Parse("admin1"), WWCPNode.AdminRole.ToString());
 
@@ -419,7 +419,7 @@ namespace cloud.charging.open.EMSP.Tests
             Assert.That(status, Is.EqualTo(HttpStatusCode.OK), logins.ToString());
 
             var client = new WebSocketClient(
-                             URL.Parse($"ws://127.0.0.1:{emsp.OCPIServerSettings.TCPPort}/cpo01"),
+                             URL.Parse($"ws://127.0.0.1:{emsp.OCPIServer.Settings.TCPPort}/cpo01"),
                              HTTPAuthentication:     HTTPBasicAuthentication.Create("cpo01", password),
                              SecWebSocketProtocols:  [ OCPIWireNames.SubprotocolOf("2.2.1") ]
                          );
@@ -487,7 +487,7 @@ namespace cloud.charging.open.EMSP.Tests
             var listed = await cli.Execute("cpos");
 
             Assert.Multiple(() => {
-                Assert.That(listed, Has.Some.StartsWith("cpo-01  on  not connected"));
+                Assert.That(listed, Has.Some.StartsWith("cpo-01  CPO  on  not connected"));
                 Assert.That(listed, Has.Some.Contains("signs in with 1 key pin(s)"));
             });
 

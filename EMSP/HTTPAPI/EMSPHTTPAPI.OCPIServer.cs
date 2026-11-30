@@ -17,8 +17,6 @@
 
 #region Usings
 
-using Newtonsoft.Json.Linq;
-
 using org.GraphDefined.Vanaheimr.Hermod.HTTP;
 
 using cloud.charging.open.protocols.WWCP.Node.Web;
@@ -36,10 +34,9 @@ namespace cloud.charging.open.EMSP
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The routes of the connections and of the logins are every node's - see
-    /// <see cref="NodeHTTPAPI.RegisterConnectionRoutes"/> and
-    /// <see cref="NodeHTTPAPI.RegisterWebSocketLoginRoutes"/> in WWCP_Node -,
-    /// so the EMSP's pages and a CSMS's are the same pages. All of them at the
+    /// The routes are every node's - see <see cref="NodeHTTPAPI.RegisterConnectionRoutes"/>
+    /// and <see cref="NodeHTTPAPI.RegisterMessageServerRoutes"/> in WWCP_Node -,
+    /// so the EMSP's pages and a roaming hub's are the same pages. All of them at the
     /// resource <see cref="EMSPAccess.Partners"/>: a CPO let in is a CPO this
     /// EMSP believes, as a partner with an access token is.
     /// </para>
@@ -71,51 +68,17 @@ namespace cloud.charging.open.EMSP
 
             RegisterConnectionRoutes(EMSPAccess.Partners);
 
-            AddHandler(OCPIServerPath, GetOCPIServer, HTTPMethod.GET);
-
-            RegisterWebSocketLoginRoutes(
-                new WebSocketLoginRoutes(
-                    OCPIServerPath,
-                    () => EMSP.WebSocketLogins,
-                    () => EMSP.ClientTrust,
-                    EMSPAccess.Partners,
-                    "charge point operator",
-                    [ "ocpi", "cpo" ]
-                )
+            // GET /api/v1/configuration/ocpi-server: the server the CPOs connect
+            // to - as the file says it, and as it is -, and who is connected now;
+            // changed in the "webSocketServer" section of the file, and the EMSP
+            // started again. Asked for whenever a request comes.
+            RegisterMessageServerRoutes(
+                () => EMSP.OCPIServer,
+                OCPIServerPath,
+                EMSPAccess.Partners,
+                "charge point operator",
+                [ "ocpi", "cpo" ]
             );
-
-        }
-
-        #endregion
-
-        #region (private) GetOCPIServer(Request)
-
-        /// <summary>
-        /// GET /api/v1/configuration/ocpi-server: the server the CPOs connect
-        /// to - as the file says it, and as it is -, and who is connected now.
-        /// </summary>
-        /// <remarks>
-        /// The server is changed in the "webSocketServer" section of the file,
-        /// and the EMSP started again.
-        /// </remarks>
-        private Task<HTTPResponse> GetOCPIServer(HTTPRequest Request)
-        {
-
-            if (!TryAuthorize(Request, Permission.Read(EMSPAccess.Partners), false, out _, out var refused))
-                return Task.FromResult(refused);
-
-            return Task.FromResult(
-                       JSONResponse(Request, HTTPStatusCode.OK, new JObject(
-                           new JProperty("configuration",  EMSP.OCPIServerSettings.ToJSON()),
-                           new JProperty("state",          new JObject(
-                               new JProperty("running",    EMSP.OCPIServerRunning),
-                               new JProperty("tls",        EMSP.OCPIServerTLS),
-                               new JProperty("ssh",        EMSP.OCPIOverSSHServed),
-                               new JProperty("sshPort",    EMSP.SSHPort?.ToUInt16())
-                           )),
-                           new JProperty("connected",      new JArray(EMSP.CPOsIn))
-                       ))
-                   );
 
         }
 

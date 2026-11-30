@@ -16,7 +16,6 @@ import { configurationPage }  from './pages/configuration';
 import { contractsPage }      from './pages/contracts';
 import { homePage }           from './pages/home';
 import { ocpiPage }           from './pages/ocpi';
-import { ocpiServerPage }     from './pages/ocpiServer';
 import { partnersPage }       from './pages/partners';
 import { profilePage }        from './pages/profile';
 import { tokensPage }         from './pages/tokens';
@@ -25,6 +24,7 @@ import { signUpPage }         from './pages/signup';
 import { ticketsPage }        from './pages/tickets';
 
 import { connectionsPage }      from '@node/connecting/pages/connections';
+import { messageServerPage }    from '@node/connecting/pages/messageServer';
 import { clientTrustPage }      from '@node/connecting/pages/clientTrust';
 import { webSocketLoginsPage }  from '@node/connecting/pages/webSocketLogins';
 import { setConnectionsResource, setLoginServer, setNodeNoun, setNodeTraits, setStationsResource } from '@node/connecting/settings';
@@ -139,7 +139,7 @@ startNode({
         '/configuration/ocpi/partners':   partnersPage,
         '/configuration/ocpi/tokens':     tokensPage,
 
-        '/configuration/ocpi-server':         ocpiServerPage,
+        '/configuration/ocpi-server':         messageServerPage,
         '/configuration/ocpi-server/logins':  webSocketLoginsPage,
         '/configuration/ocpi-server/trust':   clientTrustPage,
         '/configuration/connections':         connectionsPage,
