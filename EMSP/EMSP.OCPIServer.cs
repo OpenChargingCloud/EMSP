@@ -25,6 +25,7 @@ using cloud.charging.open.protocols.WWCP.Node.Logins;
 using cloud.charging.open.protocols.WWCP.Node.Serving;
 using cloud.charging.open.protocols.WWCP.Node.Connections;
 using cloud.charging.open.protocols.WWCP.Node.Configuration;
+using cloud.charging.open.protocols.OCPI.Node;
 using cloud.charging.open.protocols.OCPI.Transport;
 
 using ConnectionType = cloud.charging.open.protocols.WWCP.Node.Connections.ConnectionType;
@@ -94,6 +95,21 @@ namespace cloud.charging.open.EMSP
                                                                    InboundTags     = [ "ocpi", "cpo" ]
                                                                };
 
+        /// <summary>
+        /// The rights profiles of a CPO this EMSP brings, beside "full": the
+        /// node's from its first start, to change or to remove.
+        /// </summary>
+        public static readonly IReadOnlyList<RightsProfile> CPOPresets = [
+
+            new ("readOnly",
+                 "Read only",
+                 ConnectionUse.OCPI,
+                 [ "*:read" ],
+                 [ "*" ],
+                 I18NString.Create("A CPO that may read what the EMSP knows, and change nothing; it is told everything."))
+
+        ];
+
         private OCPINetworkingNode? ocpiNetworkingNode;
 
         #endregion
@@ -149,34 +165,21 @@ namespace cloud.charging.open.EMSP
                                      TimeProvider
                                  );
 
+            // What a CPO may ask over its line, and is told, is what the
+            // rights profiles of its login and of its group say - "full" where
+            // they say nothing.
+            ocpiNetworkingNode.Messaging.RequestGate = (line, action, payload) => WhyMayNotHandle(line.Connection, ConnectionUse.OCPI, action, payload, MessageDirection.In);
+            ocpiNetworkingNode.Messaging.SendGate    = (line, action, payload) => WhyMayNotHandle(line.Connection, ConnectionUse.OCPI, action, payload, MessageDirection.Out);
+
             #endregion
 
             #region The WebSocket server of OCPI, one per version this EMSP speaks
 
             OCPIServer = AddMessageServer(
-                             new MessageServerProtocol(
-                                 Name:                   "OCPI",
-                                 Use:                    ConnectionUse.OCPI,
-                                 Versions:               [.. OCPIVersions.Select (version => version.Label).
-                                                                          Where  (OCPIWireNames.Versions.Contains)],
-                                 SubprotocolsOf:         OCPIWireNames.SubprotocolsOf,
-                                 Offer:                  connection => OCPIWireNames.Offer(connection.OCPIVersion ?? "", connection.Encoding),
-                                 SshSubsystem:           OCPIWireNames.SshSubsystem,
-                                 NetworkingNode:         () => OCPINetworkingNode,
-                                 AttachWebSocketServer:  (version, settings) => OCPINetworkingNode.AttachWebSocketServer(
-                                                                                    HTTPServiceName:             settings.HTTPServiceName,
-                                                                                    IPAddress:                   settings.Address,
-                                                                                    TCPPort:                     settings.TCPPort,
-                                                                                    Description:                 settings.Description,
-                                                                                    // The door decides: a CPO with a
-                                                                                    // certificate has no password to send.
-                                                                                    RequireAuthentication:       false,
-                                                                                    SecWebSocketProtocols:       settings.SecWebSocketProtocols,
-                                                                                    ClientCertificateValidator:  settings.ClientCertificateValidator,
-                                                                                    ClientCertificateRequired:   settings.ClientCertificateRequired,
-                                                                                    CheckCertificateRevocation:  settings.CheckCertificateRevocation
-                                                                                ),
-                                 AttachSshServer:        version => OCPINetworkingNode.AttachSshServer(version)
+                             OCPIMessageServer.Protocol(
+                                 NetworkingNode:  () => OCPINetworkingNode,
+                                 Versions:        OCPIVersions.Select(version => version.Label),
+                                 Presets:         CPOPresets
                              ),
                              new MessageServerSetup(
                                  Configuration:   Configuration,

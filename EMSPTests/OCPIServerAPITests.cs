@@ -257,7 +257,7 @@ namespace cloud.charging.open.EMSP.Tests
             Assert.That(status, Is.EqualTo(HttpStatusCode.OK), server.ToString());
 
             Assert.Multiple(() => {
-                Assert.That(server["configuration"],                        Is.InstanceOf<JObject>());
+                Assert.That(server["clientAuthentication"],                 Is.InstanceOf<JArray>());
                 Assert.That(server["state"]?["running"]?.Value<Boolean>(),  Is.False, "the server is switched off where the file says nothing");
                 Assert.That(server["connected"] as JArray,                  Is.Empty);
             });

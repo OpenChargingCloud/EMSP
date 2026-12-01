@@ -34,6 +34,8 @@ using cloud.charging.open.protocols.WWCP.Node.TestKit;
 using cloud.charging.open.protocols.WWCP.Node.Connections;
 
 using cloud.charging.open.protocols.OCPI.Transport;
+using cloud.charging.open.protocols.WWCP.WebSockets;
+using cloud.charging.open.protocols.WWCP.NetworkingNode;
 
 #endregion
 
@@ -351,6 +353,110 @@ namespace cloud.charging.open.EMSP.Tests
             }
 
         }
+
+        #endregion
+
+        #region ACPO_IsHeldToItsRights_InWhatItAsks_AndWhatItIsTold()
+
+        /// <summary>
+        /// What a CPO asks over its line, and what the EMSP sends it, is what the
+        /// rights profile of its login allows - "full" where it says nothing, the
+        /// EMSP's "readOnly" reads and changes nothing, and a profile that allows
+        /// nothing refuses both ways -, from the next message on.
+        /// </summary>
+        [Test]
+        public async Task ACPO_IsHeldToItsRights_InWhatItAsks_AndWhatItIsTold()
+        {
+
+            var emsp      = await StartAnEMSPThatLetsCPOsIn();
+            var login     = User_Id.Parse("cpo01");
+            var password  = RandomExtensions.RandomString(32);
+            var logins    = emsp.OCPIServer.Logins;
+
+            Assert.That(logins.TrySetPasswordAuthentication(login, password, null, I18NString.Create("tests"), out var error),
+                        Is.True, error);
+
+            Assert.That(emsp.Connections.TryAddConnection(I18NString.Create("The CPO, connecting"),
+                                                          URL.Parse($"ws://127.0.0.1:{emsp.OCPIServer.Settings.TCPPort}/cpo01"),
+                                                          "CPO", true, null, null,
+                                                          out var inbound, out error,
+                                                          Inbound:      true,
+                                                          OCPIVersion:  "2.2.1"),
+                        Is.True, error);
+
+            // The EMSP answers nothing of the hubs' by itself: a handler of the
+            // test's, so that what the gate does is what is seen.
+            emsp.OCPINetworkingNode.Messaging.Handle("2.2.1", "GetClientInfos", (request, cancellationToken) => Task.FromResult(OCPIReply.Answer()));
+
+            var cpo     = new OCPINetworkingNode(NetworkingNode_Id.Parse("cpo01"));
+            var client  = new WWCPWebSocketClient(
+                              cpo,
+                              URL.Parse($"ws://127.0.0.1:{emsp.OCPIServer.Settings.TCPPort}/cpo01"),
+                              HTTPAuthentication:     HTTPBasicAuthentication.Create("cpo01", password),
+                              SecWebSocketProtocols:  [ OCPIWireNames.SubprotocolOf("2.2.1") ],
+                              DisableWebSocketPings:  true
+                          );
+
+            var response = await cpo.ConnectWebSocketClient(client, EMSPOnTheLine);
+
+            try
+            {
+
+                Assert.That(response.HTTPStatusCode, Is.EqualTo(HTTPStatusCode.SwitchingProtocols));
+
+                var until = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(10);
+
+                while (emsp.ConnectionStates.GetValueOrDefault(inbound!)?.Status != ConnectionStatus.Connected && DateTimeOffset.UtcNow < until)
+                    await Task.Delay(25);
+
+                Task<OCPIMessageResult> Ask()
+                    => cpo.Messaging.SendRequest(EMSPOnTheLine, "2.2.1", "GetClientInfos", new JObject());
+
+                Task<OCPIMessageResult> Tell()
+                    => emsp.OCPINetworkingNode.Messaging.SendRequest(NetworkingNode_Id.Parse("cpo01"), "2.2.1", "PutClientInfo", new JObject());
+
+                Assert.That(logins.GetRightsProfile(ConnectionUse.OCPI, "readOnly"), Is.Not.Null, "The EMSP's preset is not written.");
+
+                var askedInFull  = await Ask();
+                var toldInFull   = await Tell();
+
+                Assert.Multiple(() => {
+                    Assert.That(askedInFull.IsAnswer,   Is.True, askedInFull.ToString());
+                    Assert.That(toldInFull. ErrorCode,  Is.Not.EqualTo(OCPIFrameErrors.SecurityError), toldInFull.ToString());
+                });
+
+                Assert.That(logins.TrySetRights(login, ConnectionUse.OCPI, "readOnly", out error, out _), Is.True, error);
+
+                var askedReadOnly  = await Ask();
+                var toldReadOnly   = await Tell();
+
+                Assert.Multiple(() => {
+                    Assert.That(askedReadOnly.IsAnswer,   Is.True, askedReadOnly.ToString());
+                    Assert.That(toldReadOnly. ErrorCode,  Is.Not.EqualTo(OCPIFrameErrors.SecurityError), toldReadOnly.ToString());
+                });
+
+                Assert.That(RightsProfile.TryCreate("nothing", "Nothing", ConnectionUse.OCPI, [], [], null, out var nothing, out error), Is.True, error);
+                Assert.That(logins.TryAddOrUpdateRightsProfile(nothing!, out error, out _), Is.True, error);
+                Assert.That(logins.TrySetRights(login, ConnectionUse.OCPI, "nothing", out error, out _), Is.True, error);
+
+                var refused  = await Ask();
+                var keptBack = await Tell();
+
+                Assert.Multiple(() => {
+                    Assert.That(refused. ErrorCode,  Is.EqualTo(OCPIFrameErrors.SecurityError), refused.ToString());
+                    Assert.That(keptBack.ErrorCode,  Is.EqualTo(OCPIFrameErrors.SecurityError), keptBack.ToString());
+                    Assert.That(keptBack.ToString(), Does.Contain("hubclientinfo:edit"));
+                });
+
+            }
+            finally
+            {
+                await client.Close();
+            }
+
+        }
+
+        private static readonly NetworkingNode_Id EMSPOnTheLine = NetworkingNode_Id.Parse("emsp");
 
         #endregion
 
