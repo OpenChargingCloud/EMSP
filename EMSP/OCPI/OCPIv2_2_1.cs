@@ -690,6 +690,19 @@ namespace cloud.charging.open.EMSP.OCPI
 
         #endregion
 
+        #region (override) AnswerOverTheLine(Messaging)
+
+        /// <summary>
+        /// Real-time authorizations over the line - the message AuthorizeToken -,
+        /// answered as those over HTTP: by the tokens of this EMSP.
+        /// </summary>
+        /// <param name="Messaging">OCPI as messages over the lines of this EMSP.</param>
+        public override void AnswerOverTheLine(cloud.charging.open.protocols.OCPI.Transport.OCPIMessaging Messaging)
+
+            => emspAPI.AnswerAuthorizationsOverTheLine(Messaging);
+
+        #endregion
+
         #region Modules
 
         // No "chargingprofiles": the library advertises that module in the

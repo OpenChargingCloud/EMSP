@@ -198,6 +198,11 @@ namespace cloud.charging.open.EMSP
             ocpiNetworkingNode.Messaging.RequestGate = (line, action, payload) => WhyMayNotHandle(line.Connection, ConnectionUse.OCPI, action, payload, MessageDirection.In);
             ocpiNetworkingNode.Messaging.SendGate    = (line, action, payload) => WhyMayNotHandle(line.Connection, ConnectionUse.OCPI, action, payload, MessageDirection.Out);
 
+            // What a CPO asks over its line - a token, at the moment it is
+            // used -, answered by the version the line speaks.
+            foreach (var version in OCPIVersions)
+                version.AnswerOverTheLine(ocpiNetworkingNode.Messaging);
+
             #endregion
 
             #region The WebSocket server of OCPI, one per version this EMSP speaks

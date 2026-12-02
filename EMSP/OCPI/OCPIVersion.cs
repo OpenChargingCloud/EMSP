@@ -592,6 +592,15 @@ namespace cloud.charging.open.EMSP.OCPI
         }
 
         /// <summary>
+        /// Answer what CPOs ask of this version over the lines of OCPI - a
+        /// WebSocket or SSH - of this EMSP: nothing, where the version has no
+        /// messages of its own.
+        /// </summary>
+        /// <param name="Messaging">OCPI as messages over the lines of this EMSP.</param>
+        public virtual void AnswerOverTheLine(cloud.charging.open.protocols.OCPI.Transport.OCPIMessaging Messaging)
+        { }
+
+        /// <summary>
         /// The EMSP modules this version offers, by the name OCPI gives them.
         /// </summary>
         protected abstract IEnumerable<String>  Modules { get; }
