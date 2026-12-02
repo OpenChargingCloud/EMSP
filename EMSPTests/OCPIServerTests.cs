@@ -460,6 +460,62 @@ namespace cloud.charging.open.EMSP.Tests
 
         #endregion
 
+        #region ACPO_AsAPeer_IsHeldToItsRights_ReadWithTheCatalogueOfOCPI()
+
+        /// <summary>
+        /// A CPO as a peer of the EMSP - one it connects to, or one let in as an
+        /// inbound connection - starts from the preset of its role, which the
+        /// EMSP writes into peers.json with every right, as before; rights of
+        /// its own are read with the catalogue of OCPI, as those of a login, and
+        /// a variant the catalogue does not know is refused when saved.
+        /// </summary>
+        [Test]
+        public async Task ACPO_AsAPeer_IsHeldToItsRights_ReadWithTheCatalogueOfOCPI()
+        {
+
+            var emsp = await StartAnEMSPThatLetsCPOsIn();
+
+            Assert.That(emsp.Connections.TryAddConnection(I18NString.Create("A CPO the EMSP connects to"),
+                                                          URL.Parse($"ws://127.0.0.1:{TestPorts.Free()}/cpo03"),
+                                                          "CPO", true, null, null,
+                                                          out var connectionId, out var error,
+                                                          OCPIVersion: "2.2.1"),
+                        Is.True, error);
+
+            var peer = emsp.Connections.PeerOf(connectionId!)!;
+
+            Assert.Multiple(() => {
+                Assert.That(emsp.ConnectingOf(ConnectionUse.OCPI).Actions,                                 Is.SameAs(OCPIActionPermissions.All));
+                Assert.That(emsp.Connections.GetPeerRightsProfile(ConnectionUse.OCPI, "peer.observer"),    Is.Not.Null);
+                Assert.That(emsp.Connections.GetPeerRightsProfile(ConnectionUse.OCPI, "peer.service"),     Is.Not.Null);
+                Assert.That(emsp.Connections.GetPeerRightsProfile(ConnectionUse.OCPI, "readOnly"),         Is.Not.Null);
+                Assert.That(emsp.PeerProfileOf(peer).Id,                                                   Does.StartWith("peer."));
+                Assert.That(emsp.WhyMayNotSend(peer, ConnectionUse.OCPI, "PutClientInfo",  new JObject()), Is.Null);
+            });
+
+            Assert.That(emsp.Connections.TryUpdatePeer(peer.Id, null, null, null, null,
+                                                       new JObject(new JProperty("inbound",  new JArray("*:read")),
+                                                                   new JProperty("outbound", new JArray("hubclientinfo:read"))),
+                                                       out error),
+                        Is.True, error);
+
+            peer = emsp.Connections.PeerOf(connectionId!)!;
+
+            Assert.Multiple(() => {
+                Assert.That(emsp.WhyMayNotSend(peer, ConnectionUse.OCPI, "GetClientInfos", new JObject()), Is.Null);
+                Assert.That(emsp.WhyMayNotSend(peer, ConnectionUse.OCPI, "PutClientInfo",  new JObject()), Does.Contain("hubclientinfo:edit"));
+            });
+
+            Assert.That(emsp.Connections.TryUpdatePeer(peer.Id, null, null, null, null,
+                                                       new JObject(new JProperty("inbound",  new JArray("PutClientInfo:nonsense")),
+                                                                   new JProperty("outbound", new JArray())),
+                                                       out error),
+                        Is.False, "A variant the catalogue of OCPI does not know.");
+
+        }
+
+        #endregion
+
     }
 
 }

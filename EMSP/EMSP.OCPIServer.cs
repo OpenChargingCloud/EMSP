@@ -118,6 +118,36 @@ namespace cloud.charging.open.EMSP
 
         ];
 
+        /// <summary>
+        /// The rights profiles of a CPO as a peer of this EMSP - one it
+        /// connects to, or one let in as an inbound connection - this EMSP
+        /// brings: the presets of the two roles a CPO has here, Observer and
+        /// Service, both with every right, as before the rights of peers were
+        /// held to anything; and "readOnly", for a peer given it by its name.
+        /// Written into peers.json once, and the node's from then on, to
+        /// narrow or to remove; the rights of a peer are read with the
+        /// catalogue of OCPI, as those of a login.
+        /// </summary>
+        public static readonly IReadOnlyList<RightsProfile> CPOPeerPresets = [
+
+            new ("peer.observer",
+                 "Observer",
+                 ConnectionUse.OCPI,
+                 [ "*" ],
+                 [ "*" ],
+                 I18NString.Create("A CPO the EMSP keeps connected: it may ask everything, and is told everything, until its rights say less.")),
+
+            new ("peer.service",
+                 "Service",
+                 ConnectionUse.OCPI,
+                 [ "*" ],
+                 [ "*" ],
+                 I18NString.Create("A CPO the EMSP connects to when it is needed: it may ask everything, and is told everything, until its rights say less.")),
+
+            .. CPOPresets
+
+        ];
+
         private OCPINetworkingNode? ocpiNetworkingNode;
 
         #endregion
@@ -211,7 +241,8 @@ namespace cloud.charging.open.EMSP
                              OCPIMessageServer.Protocol(
                                  NetworkingNode:  () => OCPINetworkingNode,
                                  Versions:        OCPIVersions.Select(version => version.Label),
-                                 Presets:         CPOPresets
+                                 Presets:         CPOPresets,
+                                 PeerPresets:     CPOPeerPresets
                              ),
                              new MessageServerSetup(
                                  Configuration:   Configuration,
