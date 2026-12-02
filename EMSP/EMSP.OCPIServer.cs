@@ -84,6 +84,14 @@ namespace cloud.charging.open.EMSP
         public static readonly IPPort DefaultWebSocketPort = IPPort.Parse(2359);
 
         /// <summary>
+        /// The switch that puts the WebSocket port of OCPI into the .socket unit
+        /// --systemd-socket writes. Not by default: the WebSocket server is
+        /// switched off where the file says nothing, and a socket no listener
+        /// takes is a warning in the journal at every start.
+        /// </summary>
+        public const String OCPISocketSwitch = "--ocpi-socket";
+
+        /// <summary>
         /// What the door of the WebSocket port calls the port and who comes to it.
         /// </summary>
         public static readonly WebSocketSignInWords CPOWords = new () {
@@ -129,6 +137,25 @@ namespace cloud.charging.open.EMSP
         /// and who is connected.
         /// </summary>
         public MessageServer       OCPIServer    { get; private set; } = default!;
+
+        #endregion
+
+
+        #region (static) SystemdListensOf(Rest)
+
+        /// <summary>
+        /// The sockets of the EMSP's own switches as lines of the .socket unit
+        /// --systemd-socket writes: with --ocpi-socket the WebSocket port of
+        /// OCPI, on every address, as the WebSocket server listens where the
+        /// file names no address; nothing otherwise. A port the file names
+        /// instead of 2359 is not known here, and is a line of its own.
+        /// </summary>
+        /// <param name="Rest">The switches of the command line that are not every node's.</param>
+        public static IEnumerable<String> SystemdListensOf(IEnumerable<String> Rest)
+
+            => Rest.Contains(OCPISocketSwitch)
+                   ? [ $"ListenStream={DefaultWebSocketPort}" ]
+                   : [];
 
         #endregion
 
