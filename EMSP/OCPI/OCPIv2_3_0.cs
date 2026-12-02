@@ -24,6 +24,10 @@ using Newtonsoft.Json.Linq;
 using org.GraphDefined.Vanaheimr.Illias;
 
 using cloud.charging.open.protocols.OCPI;
+using cloud.charging.open.protocols.OCPI.Node;
+using cloud.charging.open.protocols.OCPI.Transport;
+using cloud.charging.open.protocols.WWCP.NetworkingNode;
+using cloud.charging.open.protocols.WWCP.Node.Connections;
 using cloud.charging.open.protocols.WWCP.Node.Logging;
 
 using V = cloud.charging.open.protocols.OCPIv2_3_0;
@@ -589,6 +593,86 @@ namespace cloud.charging.open.EMSP.OCPI
 
 
 
+        public override async Task<CommandAnswer> UnlockConnector(RemoteParty_Id  Partner,
+                                                                  String          Location,
+                                                                  String          EVSEUId,
+                                                                  String          ConnectorId,
+                                                                  String          CommandId)
+        {
+
+            // Over the line of OCPI to the CPO, where it is connected so.
+            if (LineTo(Partner) is (var destination, var line))
+            {
+
+                var result = await emspAPI.UnlockConnectorOverTheLine(
+                                       EMSP.OCPINetworkingNode.Messaging,
+                                       destination,
+                                       Location_Id. Parse(Location),
+                                       EVSE_UId.    Parse(EVSEUId),
+                                       Connector_Id.Parse(ConnectorId),
+                                       Command_Id.  Parse(CommandId)
+                                   );
+
+                return Answered(Partner.ToString(), $"unlock over {line.Subprotocol}", result.ErrorCode ?? "", result.Description, result.Data?.Result.ToString());
+
+            }
+
+            var client = emspAPI.GetCPOClient(Partner);
+
+            if (client is null)
+                return new CommandAnswer(false, $"There is no way to '{Partner}' on OCPI {Label}: it is not connected over a line, and has handed out no token and no versions URL.");
+
+            var response = await client.UnlockConnector(
+                                     Location_Id. Parse(Location),
+                                     EVSE_UId.    Parse(EVSEUId),
+                                     Connector_Id.Parse(ConnectorId),
+                                     CommandId: Command_Id.Parse(CommandId)
+                                 );
+
+            return Answered(Partner.ToString(), "unlock", response.StatusCode.ToString(), response.StatusMessage, response.Data?.Result.ToString());
+
+        }
+
+
+        /// <summary>
+        /// The line of OCPI of this version to a CPO, and the name it is reached
+        /// by: one that names the CPO's party - or else, of the connections to
+        /// CPOs this EMSP makes, which name no party at the far end, as a
+        /// connection of OCPI names no node there, the one line there is.
+        /// Null, where there is none, or more than one that could be it.
+        /// </summary>
+        /// <param name="Partner">The CPO.</param>
+        private (NetworkingNode_Id Destination, OCPIMessageLine Line)? LineTo(RemoteParty_Id Partner)
+        {
+
+            if (EMSP.Connections is not { } connections ||
+                Partner.AsPartyId() is not { } party)
+            {
+                return null;
+            }
+
+            var messaging = EMSP.OCPINetworkingNode.Messaging;
+
+            if (OCPIPartnerLines.LineTo(messaging, connections.Connections, party, Label) is { } named)
+                return named;
+
+            var unnamed = connections.Connections.
+                              Where (connection => connection.ConnectionType == ConnectionType.CPO &&
+                                                   !connection.Inbound                            &&
+                                                   connection.OCPIVersion == Label                &&
+                                                   OCPIPartnerLines.PartyOf(connection) is null).
+                              Select(connection => OCPIPartnerLines.DestinationOf(messaging, connection)).
+                              Select(destination => (Destination: destination, Line: messaging.LineTo(destination))).
+                              Where (line => line.Line?.Version == Label).
+                              ToArray();
+
+            return unnamed.Length == 1
+                       ? (unnamed[0].Destination, unnamed[0].Line!)
+                       : null;
+
+        }
+
+
         public override Boolean TryGetCommandResult(String                             CommandId,
                                                     [NotNullWhen(true)] out JObject?   Result)
         {
@@ -606,13 +690,19 @@ namespace cloud.charging.open.EMSP.OCPI
         #region (override) AnswerOverTheLine(Messaging)
 
         /// <summary>
-        /// Real-time authorizations over the line - the message AuthorizeToken -,
-        /// answered as those over HTTP: by the tokens of this EMSP.
+        /// What comes over the line, taken as what comes over HTTP: real-time
+        /// authorizations - the message AuthorizeToken -, answered by the tokens
+        /// of this EMSP; the locations of CPOs and what changed at their EVSEs -
+        /// PutLocation and PatchEVSE -, kept with the locations; and how the
+        /// commands of this EMSP went - CommandResult -, kept with the commands.
         /// </summary>
         /// <param name="Messaging">OCPI as messages over the lines of this EMSP.</param>
-        public override void AnswerOverTheLine(cloud.charging.open.protocols.OCPI.Transport.OCPIMessaging Messaging)
-
-            => emspAPI.AnswerAuthorizationsOverTheLine(Messaging);
+        public override void AnswerOverTheLine(OCPIMessaging Messaging)
+        {
+            emspAPI.AnswerAuthorizationsOverTheLine(Messaging);
+            emspAPI.AnswerLocationsOverTheLine     (Messaging);
+            emspAPI.AnswerCommandResultsOverTheLine(Messaging);
+        }
 
         #endregion
 

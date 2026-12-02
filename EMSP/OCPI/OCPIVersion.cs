@@ -495,6 +495,20 @@ namespace cloud.charging.open.EMSP.OCPI
             => Task.FromResult(new CommandAnswer(false, $"A stop with a charging ticket needs OCPI 2.2.1 or later, and '{Partner}' is a roaming partner on OCPI {Label}."));
 
         /// <summary>
+        /// OCPI UNLOCK_CONNECTOR of the given connector: sent over the line of
+        /// OCPI to the CPO, where it is connected so, or else over HTTP. What
+        /// the CPO answers at once is its CommandResponse; how it went comes
+        /// later, see <see cref="TryGetCommandResult"/>.
+        /// </summary>
+        public virtual Task<CommandAnswer> UnlockConnector(RemoteParty_Id  Partner,
+                                                           String          Location,
+                                                           String          EVSEUId,
+                                                           String          ConnectorId,
+                                                           String          CommandId)
+
+            => Task.FromResult(new CommandAnswer(false, $"This EMSP unlocks connectors on OCPI 2.3.0, and '{Partner}' is a roaming partner on OCPI {Label}."));
+
+        /// <summary>
         /// The CommandResult a CPO sent for a command this EMSP sent under the
         /// given id, as it sent it - where it did, and where the library still
         /// holds it: it keeps them in memory alone.
