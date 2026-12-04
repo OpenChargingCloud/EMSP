@@ -1,8 +1,9 @@
-import { api, type AccountCertificate, type AccountKeys, type TicketRecord, type Tickets } from '../api/client';
+import { api, type AccountCertificate, type AccountKeys, type TicketLimits, type TicketRecord, type Tickets } from '../api/client';
 import { auth } from '../auth';
 import { generateTicketKey, newTicketId, ticketPayload, ticketRequest, toHex } from '../crypto/cose';
 import { certificateKeyId, createCSR, encryptedPrivateKeyPEM, fromPEM, generateContractKey, openEncryptedPrivateKey } from '../crypto/pkcs';
 import { download } from '../download';
+import { limitsText } from '../limits';
 import { toTheMinute } from '../time';
 import { must } from '@node/html';
 import type { Page } from '@node/router';
@@ -60,8 +61,15 @@ export const ticketsPage: Page = {
             if (keys === null || tickets === null)
                 return;
 
+            const account = tickets.account;
+
             render(content, html`
                 <div class="cards">
+                    ${account && account.state !== 'active' && !tickets.everyone ? html`
+                        <div class="notice warn wide" id="account-state">
+                            ${account.message ?? (account.state === 'pending' ? 'Your account waits to be let in.' : 'Your account is suspended.')}
+                        </div>
+                    ` : nothing}
                     ${mayRun ? newKeyCard(keys) : nothing}
                     <section class="card wide" id="key-list">${keyList(keys)}</section>
                     ${mayRun ? newTicketCard(tickets) : nothing}
@@ -266,6 +274,11 @@ export const ticketsPage: Page = {
 
         function newTicketCard(store: Tickets): TemplateResult {
 
+            // What this account's tickets are held to: a value limited has to
+            // be named, and at most the limit.
+            const limits  = store.account?.limits ?? {};
+            const days    = daysOf(store);
+
             return html`
                 <section class="card wide">
 
@@ -276,8 +289,12 @@ export const ticketsPage: Page = {
                         without saying who you are. Your browser makes a key for the ticket alone and signs the ticket
                         with it and with your account key; this EMSP takes your signature off and signs it itself.
                         You save the ticket and its key, encrypted with a password of its own. Good for
-                        ${store.maxValidityDays} days at the most.
+                        ${days} ${days === 1 ? 'day' : 'days'} at the most.
                     </p>
+
+                    ${store.account ? html`
+                        <p class="hint" id="ticket-limits">Your tickets are held to ${limitsText(limits)}.</p>
+                    ` : nothing}
 
                     <form id="ticket-form" class="form-stack" @submit=${makeTicket}>
 
@@ -289,16 +306,19 @@ export const ticketsPage: Page = {
                                 <input type="password" name="keyPassword" required autocomplete="current-password" />
                             </label>
                             <label>Good for, hours
-                                <input type="number" name="hours" required min="1" max="${store.maxValidityDays * 24}" step="1" value="24" />
+                                <input type="number" name="hours" required min="1" max="${days * 24}" step="1" value="24" />
                             </label>
                             <label>At most, kW
-                                <input type="number" name="maxKW" min="0.1" step="0.1" placeholder="no limit" />
+                                <input type="number" name="maxKW" min="0.1" step="0.1" max="${limits.maxKW ?? ''}" ?required=${limits.maxKW !== undefined}
+                                       placeholder="${limits.maxKW === undefined ? 'no limit' : `${limits.maxKW} at the most`}" />
                             </label>
                             <label>At most, minutes
-                                <input type="number" name="maxMinutes" min="1" step="1" placeholder="no limit" />
+                                <input type="number" name="maxMinutes" min="1" step="1" max="${limits.maxMinutes ?? ''}" ?required=${limits.maxMinutes !== undefined}
+                                       placeholder="${limits.maxMinutes === undefined ? 'no limit' : `${limits.maxMinutes} at the most`}" />
                             </label>
                             <label>At most, kWh
-                                <input type="number" name="maxKWh" min="0.1" step="0.1" placeholder="no limit" />
+                                <input type="number" name="maxKWh" min="0.1" step="0.1" max="${limits.maxKWh ?? ''}" ?required=${limits.maxKWh !== undefined}
+                                       placeholder="${limits.maxKWh === undefined ? 'no limit' : `${limits.maxKWh} at the most`}" />
                             </label>
                             <label>Password for the ticket's key
                                 <input type="password" name="ticketPassword" required minlength="4" autocomplete="new-password" />
@@ -344,6 +364,7 @@ export const ticketsPage: Page = {
                                           <th>Good from</th>
                                           <th>Until</th>
                                           <th>Limits</th>
+                                          <th></th>
                                       </tr>
                                   </thead>
                                   <tbody>
@@ -366,16 +387,53 @@ export const ticketsPage: Page = {
                 ticket.maxKWh     !== null ? `${formatNumber(ticket.maxKWh, 1)} kWh` : null
             ].filter(limit => limit !== null);
 
+            const mine = ticket.owner.toLowerCase() === (auth.user?.username ?? '').toLowerCase();
+            const open = ticket.status === 'valid' || ticket.status === 'pending';
+
             return html`
-                <tr data-id="${ticket.id}" class="${ticket.status === 'expired' ? 'dimmed' : ''}">
+                <tr data-id="${ticket.id}" class="${ticket.status === 'expired' || ticket.status === 'revoked' ? 'dimmed' : ''}">
                     <td><code>${ticket.id.slice(0, 16)}...</code></td>
                     ${everyone ? html`<td>${ticket.owner}</td>` : nothing}
-                    <td><span class="badge ${ticket.status === 'valid' ? 'ok' : ''}">${ticket.status}</span></td>
+                    <td>
+                        <span class="badge ${ticket.status === 'valid' ? 'ok' : ticket.status === 'revoked' ? 'error' : ''}">${ticket.status === 'revoked' ? 'taken back' : ticket.status}</span>
+                        ${ticket.status === 'revoked' && ticket.revokedAt ? html`<div class="small muted">${formatTimestamp(ticket.revokedAt, toTheMinute)}</div>` : nothing}
+                    </td>
                     <td class="small muted">${formatTimestamp(ticket.notBefore, toTheMinute)}</td>
                     <td class="small muted">${formatTimestamp(ticket.notAfter,  toTheMinute)}</td>
                     <td class="small">${limits.length === 0 ? html`<span class="muted">none</span>` : limits.join(', ')}</td>
+                    <td class="right">
+                        ${open && (mine || mayManage) ? html`
+                            <button type="button" class="btn small danger ticket-revoke" @click=${() => void revokeTicket(ticket)}>Take back</button>
+                        ` : nothing}
+                    </td>
                 </tr>
             `;
+
+        }
+
+
+        async function revokeTicket(ticket: TicketRecord): Promise<void> {
+
+            if (!window.confirm(`Take the ticket ${ticket.id.slice(0, 16)} back?\n\nNo charge is started with it from now on, and the tokens of the charges it started are blocked. A charge point operator learns of it from the list of tickets taken back.`))
+                return;
+
+            try
+            {
+                const answer = await api.tickets.revoke(ticket.id);
+
+                if (cancelled)
+                    return;
+
+                tickets = answer.tickets;
+                draw();
+            }
+            catch (problem)
+            {
+                if (!cancelled) {
+                    window.alert(errorMessage(problem));
+                    void load();
+                }
+            }
 
         }
 
@@ -401,6 +459,7 @@ export const ticketsPage: Page = {
                     <div class="form-actions">
                         <button type="button" id="download-issuer" class="btn"
                                 @click=${() => download(store.issuer.pem, 'ticket-issuer.pem', 'application/x-pem-file')}>Download ticket-issuer.pem</button>
+                        <button type="button" id="download-revoked" class="btn" @click=${() => void downloadRevoked()}>Download the tickets taken back</button>
                     </div>
 
                 </section>
@@ -432,8 +491,15 @@ export const ticketsPage: Page = {
             const maxMinutes = numberField(form, 'maxMinutes');
             const maxKWh     = numberField(form, 'maxKWh');
 
-            if (!(hours >= 1) || hours > tickets!.maxValidityDays * 24) {
-                error.textContent = `A ticket is good for 1 hour at the least and ${tickets!.maxValidityDays * 24} hours at the most.`;
+            if (!(hours >= 1) || hours > daysOf(tickets!) * 24) {
+                error.textContent = `A ticket is good for 1 hour at the least and ${daysOf(tickets!) * 24} hours at the most.`;
+                return;
+            }
+
+            const beyond     = whyBeyond(tickets!.account?.limits ?? {}, maxKW, maxMinutes, maxKWh);
+
+            if (beyond !== null) {
+                error.textContent = beyond;
                 return;
             }
 
@@ -518,6 +584,28 @@ export const ticketsPage: Page = {
         }
 
 
+        /**
+         * The tickets taken back that are not over yet, as a charge point
+         * operator reads them - GET /api/v1/tickets/revoked - saved as a file.
+         */
+        async function downloadRevoked(): Promise<void> {
+
+            try
+            {
+                const revoked = await api.tickets.revoked();
+
+                if (!cancelled)
+                    download(JSON.stringify(revoked, null, 2), 'tickets-revoked.json', 'application/json');
+            }
+            catch (problem)
+            {
+                if (!cancelled)
+                    window.alert(errorMessage(problem));
+            }
+
+        }
+
+
         function downloadTicketAgain(): void {
             if (lastTicket) {
                 download(lastTicket.ticket, `ticket-${lastTicket.id.slice(0, 8)}.cose`, 'application/cose');
@@ -570,6 +658,32 @@ export const ticketsPage: Page = {
 
 };
 
+
+/** How many days a ticket of this account may be good for: its own limit, or this EMSP's. */
+function daysOf(Store: Tickets): number {
+    return Math.min(Store.account?.limits.maxValidityDays ?? Store.maxValidityDays, Store.maxValidityDays);
+}
+
+/**
+ * Why a ticket would promise more than its account may - a value limited not
+ * named, or more than the limit - or null: said here before anything is made,
+ * as the EMSP would refuse it.
+ */
+function whyBeyond(Limits: TicketLimits, MaxKW: number, MaxMinutes: number, MaxKWh: number): string | null {
+
+    const asked = [
+        [ 'kW',      Limits.maxKW,      MaxKW      ],
+        [ 'minutes', Limits.maxMinutes, MaxMinutes ],
+        [ 'kWh',     Limits.maxKWh,     MaxKWh     ]
+    ] as const;
+
+    for (const [ unit, limit, value ] of asked)
+        if (limit !== undefined && (Number.isNaN(value) || value > limit))
+            return `Your tickets are held to ${limit} ${unit} at the most: say how many, up to ${limit}.`;
+
+    return null;
+
+}
 
 /** Bytes as Base64, as the request goes in JSON. */
 function toBase64(bytes: Uint8Array): string {

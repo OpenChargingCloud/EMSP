@@ -47,13 +47,24 @@ namespace cloud.charging.open.EMSP.Tickets
                                       Decimal?         MaxKW,
                                       UInt32?          MaxMinutes,
                                       Decimal?         MaxKWh,
-                                      DateTimeOffset   IssuedAt)
+                                      DateTimeOffset   IssuedAt,
+                                      DateTimeOffset?  RevokedAt  = null,
+                                      String?          RevokedBy  = null)
     {
 
-        /// <summary>"valid", "expired" or "pending".</summary>
+        /// <summary>Whether it was taken back.</summary>
+        public Boolean IsRevoked
+            => RevokedAt.HasValue;
+
+        /// <summary>Whether it is neither over nor taken back: good now, or later.</summary>
+        public Boolean IsOpen(DateTimeOffset Now)
+            => !IsRevoked && Now < NotAfter;
+
+        /// <summary>"revoked", "valid", "expired" or "pending".</summary>
         public String Status(DateTimeOffset Now)
 
-            => Now >= NotAfter   ? "expired"
+            => IsRevoked         ? "revoked"
+             : Now >= NotAfter   ? "expired"
              : Now <  NotBefore  ? "pending"
                                  : "valid";
 
@@ -70,6 +81,8 @@ namespace cloud.charging.open.EMSP.Tickets
                    new JProperty("maxMinutes",          MaxMinutes),
                    new JProperty("maxKWh",              MaxKWh),
                    new JProperty("issuedAt",            IssuedAt. ToString("o")),
+                   new JProperty("revokedAt",           RevokedAt?.ToString("o")),
+                   new JProperty("revokedBy",           RevokedBy),
                    new JProperty("status",              Status(Now))
                );
 
@@ -95,9 +108,23 @@ namespace cloud.charging.open.EMSP.Tickets
                 return false;
             }
 
+            DateTimeOffset? revokedAt = null;
+
+            if (JSON.Value<String>("revokedAt") is { Length: > 0 })
+            {
+                if (!Timestamp(JSON, "revokedAt", out var revoked))
+                {
+                    Error = $"The ticket '{id}' has a 'revokedAt' that is no timestamp.";
+                    return false;
+                }
+                revokedAt = revoked;
+            }
+
             Ticket = new IssuedTicket(id, owner, account, notBefore, notAfter,
                                       JSON["maxKW"].AsDecimalOrNull(), JSON.Value<UInt32?>("maxMinutes"), JSON["maxKWh"].AsDecimalOrNull(),
-                                      issuedAt);
+                                      issuedAt,
+                                      revokedAt,
+                                      JSON.Value<String>("revokedBy"));
             return true;
 
         }
@@ -226,27 +253,97 @@ namespace cloud.charging.open.EMSP.Tickets
 
                 tickets[Ticket.Id] = Ticket;
 
-                var now        = DateTimeOffset.UtcNow;
-                var json       = new JObject(new JProperty("tickets", new JArray(tickets.Values.OrderBy(ticket => ticket.IssuedAt).Select(ticket => ticket.ToJSON(now)))));
-                var temporary  = IndexPath + ".new";
-
-                try
-                {
-                    File.WriteAllText(temporary, json.ToString());
-                    File.Move        (temporary, IndexPath, overwrite: true);
-                }
-                catch (Exception e)
+                if (!TryWriteIndex(out Error))
                 {
                     tickets.Remove(Ticket.Id);
-                    Error    = $"The index of the charging tickets '{IndexPath}' could not be written: {e.Message}";
                     NotSaved = true;
                     return false;
                 }
 
-                Error = null;
                 return true;
 
             }
+
+        }
+
+        /// <summary>
+        /// A ticket taken back: no start is made with it from now on, and a
+        /// charge point operator that asks about the token of a start made
+        /// with it hears that it is blocked.
+        /// </summary>
+        public Boolean TryRevoke(String                                  Id,
+                                 String                                  By,
+                                 DateTimeOffset                          Now,
+                                 [NotNullWhen(true)]  out IssuedTicket?  Revoked,
+                                 [NotNullWhen(false)] out String?        Error,
+                                 out Boolean                             NotSaved)
+        {
+
+            Revoked  = null;
+            NotSaved = false;
+
+            lock (registryLock)
+            {
+
+                if (!tickets.TryGetValue(Id, out var ticket))
+                {
+                    Error = $"This EMSP issued no ticket '{Id}'.";
+                    return false;
+                }
+
+                if (ticket.IsRevoked)
+                {
+                    Error = $"The ticket '{Id}' was taken back already.";
+                    return false;
+                }
+
+                if (ticket.NotAfter <= Now)
+                {
+                    Error = $"The ticket '{Id}' is over already.";
+                    return false;
+                }
+
+                var revoked = ticket with { RevokedAt = Now, RevokedBy = By };
+
+                tickets[Id] = revoked;
+
+                if (!TryWriteIndex(out Error))
+                {
+                    tickets[Id] = ticket;
+                    NotSaved    = true;
+                    return false;
+                }
+
+                Revoked = revoked;
+                return true;
+
+            }
+
+        }
+
+        /// <summary>
+        /// The whole index, written beside itself and moved into place.
+        /// </summary>
+        private Boolean TryWriteIndex([NotNullWhen(false)] out String? Error)
+        {
+
+            var now        = DateTimeOffset.UtcNow;
+            var json       = new JObject(new JProperty("tickets", new JArray(tickets.Values.OrderBy(ticket => ticket.IssuedAt).Select(ticket => ticket.ToJSON(now)))));
+            var temporary  = IndexPath + ".new";
+
+            try
+            {
+                File.WriteAllText(temporary, json.ToString());
+                File.Move        (temporary, IndexPath, overwrite: true);
+            }
+            catch (Exception e)
+            {
+                Error = $"The index of the charging tickets '{IndexPath}' could not be written: {e.Message}";
+                return false;
+            }
+
+            Error = null;
+            return true;
 
         }
 

@@ -65,6 +65,11 @@ namespace cloud.charging.open.EMSP
 
             AddHandler(HTTPPath.Root + "v1/charging",              GetCharging,   HTTPMethod.GET);
 
+            AddHandler(HTTPPath.Root + "v1/drivers",                     GetDrivers,       HTTPMethod.GET);
+            AddHandler(HTTPPath.Root + "v1/drivers/{id}/activate",       PostActivate,     HTTPMethod.POST);
+            AddHandler(HTTPPath.Root + "v1/drivers/{id}/suspend",        PostSuspend,      HTTPMethod.POST);
+            AddHandler(HTTPPath.Root + "v1/drivers/{id}/limits",         PostLimits,       HTTPMethod.POST);
+
             AddHandler(HTTPPath.Root + "v1/me/delete",             PostDeleteMe,  HTTPMethod.POST);
 
         }
@@ -106,18 +111,41 @@ namespace cloud.charging.open.EMSP
 
         /// <summary>
         /// POST /api/v1/cards with {"uid", "label"}: a card of one's own,
-        /// entered, waiting to be let in.
+        /// entered, waiting to be let in. With {"app": true, "label"}: an
+        /// identification for an app, its UID made up by this EMSP, waiting
+        /// the same way. With {"owner", "uid", "label"}, for whoever may
+        /// manage the tokens: a card handed to that driver, let in at once.
         /// </summary>
         private async Task<HTTPResponse> PostCard(HTTPRequest Request)
         {
 
-            if (!TryAuthorize(Request, Permission.Run(EMSPAccess.Tokens), true, out var user, out var refused))
-                return refused;
+            if (RefuseCrossSite(Request) is HTTPResponse crossSite)
+                return crossSite;
+
+            if (!TryGetUser(Request, out var user, out var unauthorized))
+                return unauthorized;
 
             if (!TryParseJSONObject(Request, out var json, out var errorResponse))
                 return errorResponse;
 
-            var result = await EMSP.RequestCardAsync(user, json.Value<String>("uid"), json.Value<String>("label"));
+            if (json.ContainsKey("owner"))
+            {
+
+                if (!EMSP.IsAllowed(user, [ Permission.Edit(EMSPAccess.Tokens) ]))
+                    return RefusePermission(Request, user, [ Permission.Edit(EMSPAccess.Tokens) ], null);
+
+                return Answer(Request, user,
+                              await EMSP.IssueCardAsync(json.Value<String>("owner"), json.Value<String>("uid"), json.Value<String>("label"), user),
+                              HTTPStatusCode.Created, HTTPStatusCode.BadRequest);
+
+            }
+
+            if (!EMSP.IsAllowed(user, [ Permission.Run(EMSPAccess.Tokens) ]))
+                return RefusePermission(Request, user, [ Permission.Run(EMSPAccess.Tokens) ], null);
+
+            var result = json.Value<Boolean?>("app") == true
+                             ? await EMSP.RequestAppTokenAsync(user, json.Value<String>("label"))
+                             : await EMSP.RequestCardAsync    (user, json.Value<String>("uid"), json.Value<String>("label"));
 
             return Answer(Request, user, result, HTTPStatusCode.Created, HTTPStatusCode.BadRequest);
 
@@ -244,6 +272,106 @@ namespace cloud.charging.open.EMSP
                 return Task.FromResult(RefusePermission(Request, user, [ Permission.Run(EMSPAccess.Tokens) ], null));
 
             return Task.FromResult(JSONResponse(Request, HTTPStatusCode.OK, EMSP.ChargingJSON(user)));
+
+        }
+
+        #endregion
+
+        #region (private) GetDrivers(Request)
+
+        /// <summary>
+        /// GET /api/v1/drivers: every driver's account, for whoever may manage
+        /// the tokens - where it stands, what it holds, and its limits.
+        /// </summary>
+        private Task<HTTPResponse> GetDrivers(HTTPRequest Request)
+        {
+
+            if (!TryGetUser(Request, out var user, out var unauthorized))
+                return Task.FromResult(unauthorized);
+
+            if (!EMSP.IsAllowed(user, [ Permission.Edit(EMSPAccess.Tokens) ]))
+                return Task.FromResult(RefusePermission(Request, user, [ Permission.Edit(EMSPAccess.Tokens) ], null));
+
+            return Task.FromResult(JSONResponse(Request, HTTPStatusCode.OK, EMSP.DriversJSON()));
+
+        }
+
+        #endregion
+
+        #region (private) PostActivate(Request) / PostSuspend(Request) / PostLimits(Request)
+
+        /// <summary>
+        /// POST /api/v1/drivers/{id}/activate: an account let in - one that
+        /// waits, or one that was suspended.
+        /// </summary>
+        private async Task<HTTPResponse> PostActivate(HTTPRequest Request)
+        {
+
+            if (!TryAuthorize(Request, Permission.Edit(EMSPAccess.Tokens), true, out var user, out var refused))
+                return refused;
+
+            return DriversAnswer(Request, await EMSP.ActivateDriverAsync(DriverIdOf(Request), user));
+
+        }
+
+        /// <summary>
+        /// POST /api/v1/drivers/{id}/suspend, optionally with {"reason"}: an
+        /// account suspended - its cards blocked, its tickets taken back.
+        /// </summary>
+        private async Task<HTTPResponse> PostSuspend(HTTPRequest Request)
+        {
+
+            if (!TryAuthorize(Request, Permission.Edit(EMSPAccess.Tokens), true, out var user, out var refused))
+                return refused;
+
+            var reason = Request.HTTPBody?.Length > 0 && TryParseJSONObject(Request, out var json, out _)
+                             ? json.Value<String>("reason")
+                             : null;
+
+            return DriversAnswer(Request, await EMSP.SuspendDriverAsync(DriverIdOf(Request), user, reason));
+
+        }
+
+        /// <summary>
+        /// POST /api/v1/drivers/{id}/limits with {"maxKW", "maxKWh",
+        /// "maxMinutes", "maxValidityDays", "maxOpenTickets"}, each optional:
+        /// the account's own limits for charging tickets; none set, this
+        /// EMSP's again.
+        /// </summary>
+        private async Task<HTTPResponse> PostLimits(HTTPRequest Request)
+        {
+
+            if (!TryAuthorize(Request, Permission.Edit(EMSPAccess.Tokens), true, out var user, out var refused))
+                return refused;
+
+            if (!TryParseJSONObject(Request, out var json, out var errorResponse))
+                return errorResponse;
+
+            if (!Drivers.TicketLimits.TryParse(json, "limits", (UInt32) EMSP.MaxTicketValidity.TotalDays, out var limits, out var error))
+                return ErrorJSON(Request, HTTPStatusCode.BadRequest, error);
+
+            return DriversAnswer(Request, await EMSP.SetDriverLimitsAsync(DriverIdOf(Request), user, limits));
+
+        }
+
+        private static String DriverIdOf(HTTPRequest Request)
+            => Request.ParsedURLParameters.Length > 0 ? Request.ParsedURLParameters[0] : "";
+
+        /// <summary>
+        /// What came of a change to an account, with every driver as they are
+        /// now.
+        /// </summary>
+        private HTTPResponse DriversAnswer(HTTPRequest          Request,
+                                           OCPIOperationResult  Result)
+        {
+
+            if (!Result.Success)
+                return NotChanged(Request, HTTPStatusCode.Conflict, Result.Message, Result.NotSaved);
+
+            return JSONResponse(Request, HTTPStatusCode.OK, new JObject(
+                       new JProperty("message",  Result.Message),
+                       new JProperty("drivers",  EMSP.DriversJSON())
+                   ));
 
         }
 

@@ -309,6 +309,68 @@ export interface Card {
     contractId:   string | null;
     changedAt:    string | null;
     changedBy:    string | null;
+    /** An RFID card, or an identification this EMSP made up for an app. */
+    kind?:        'rfid' | 'app';
+}
+
+/** Where a driver's account stands: waiting to be let in, let in, or suspended. */
+export type DriverAccountState = 'pending' | 'active' | 'suspended';
+
+/** What a charging ticket may promise at the most; a limit not set is no limit. */
+export interface TicketLimits {
+    maxKW?:            number;
+    maxKWh?:           number;
+    maxMinutes?:       number;
+    maxValidityDays?:  number;
+    maxOpenTickets?:   number;
+}
+
+/** What a driver's own pages show of their account. */
+export interface OwnAccount {
+    state:    DriverAccountState;
+    reason:   string | null;
+    /** Why the account may do nothing yet, or null where it is let in. */
+    message:  string | null;
+    /** The limits its tickets are held to. */
+    limits:   TicketLimits;
+}
+
+/** A driver's account as the operator sees it. */
+export interface Driver {
+    id:            string;
+    email:         string;
+    createdAt:     string;
+    state:         DriverAccountState;
+    since:         string | null;
+    decidedBy:     string | null;
+    reason:        string | null;
+    /** How many cards of theirs have a token. */
+    cards:         number;
+    cardsWaiting:  number;
+    accountKeys:   number;
+    /** How many tickets of theirs are open. */
+    tickets:       number;
+    /** The limits set for this account alone, or null where this EMSP's hold. */
+    ownLimits:     TicketLimits | null;
+    /** The limits that hold for it. */
+    limits:        TicketLimits;
+}
+
+/** Every driver's account, as the operator's page reads them. */
+export interface Drivers {
+    /** Whether an account that signs up waits to be let in. */
+    approveDrivers:  boolean;
+    /** This EMSP's limits for charging tickets. */
+    limits:          TicketLimits;
+    /** How many accounts wait to be let in. */
+    waiting:         number;
+    drivers:         Driver[];
+}
+
+/** What comes back when an account changed: what happened, and every driver as they are now. */
+export interface DriverChange {
+    message:  string;
+    drivers:  Drivers;
 }
 
 /** The cards as the page reads them: one account's, or every driver's. */
@@ -319,6 +381,8 @@ export interface Cards {
     /** How many of them wait to be let in. */
     waiting:   number;
     cards:     Card[];
+    /** The account of whoever reads them. */
+    account?:  OwnAccount;
 }
 
 /** What comes back when a card changed: what happened, and the cards as they are now. */
@@ -417,7 +481,10 @@ export interface TicketRecord {
     maxMinutes:          number | null;
     maxKWh:              number | null;
     issuedAt:            string;
-    status:              'valid' | 'expired' | 'pending';
+    /** When it was taken back, and by whom. */
+    revokedAt?:          string | null;
+    revokedBy?:          string | null;
+    status:              'valid' | 'expired' | 'pending' | 'revoked';
 }
 
 /** The tickets as the page reads them, with the issuer a CPO believes them by. */
@@ -426,8 +493,19 @@ export interface Tickets {
     /** Who this EMSP is in a ticket: "DE*GDF". */
     party:            string;
     maxValidityDays:  number;
+    /** The account of whoever reads them, with the limits of its tickets. */
+    account?:         OwnAccount;
     issuer:           OwnKey;
     tickets:          TicketRecord[];
+}
+
+/** The tickets taken back that are not over yet: what a CPO needs to refuse them. */
+export interface RevokedTickets {
+    /** The ticket issuer's fingerprint. */
+    issuer:   string;
+    party:    string;
+    created:  string;
+    revoked:  { id: string; revokedAt: string; notAfter: string }[];
 }
 
 /** What comes back when a ticket was signed: the ticket, a COSE_Sign in Base64. */
@@ -515,6 +593,13 @@ export const api = {
         /** A card of one's own, entered; it charges once the operator lets it in. */
         add:      (uid: string, label: string)      => request<CardChange>('POST', '/cards', { uid, label: label || undefined }),
 
+        /** An identification for an app, its UID made up by this EMSP; it charges once the operator lets it in. */
+        addApp:   (label: string)                   => request<CardChange>('POST', '/cards', { app: true, label: label || undefined }),
+
+        /** The operator handing a driver a card: it charges at once. */
+        issue:    (owner: string, uid: string, label: string) =>
+                      request<CardChange>('POST', '/cards', { owner, uid, label: label || undefined }),
+
         approve:  (uid: string)                     => request<CardChange>('POST', `/cards/${encodeURIComponent(uid)}/approve`, {}),
 
         reject:   (uid: string, reason: string)     => request<CardChange>('POST', `/cards/${encodeURIComponent(uid)}/reject`, { reason: reason || undefined }),
@@ -549,7 +634,28 @@ export const api = {
         /** The request, a COSE_Sign, in Base64. */
         issue:      (cose: string)     => request<TicketIssued>('POST', '/tickets', { request: cose }),
 
+        /** One's own ticket taken back, or anybody's for whoever may manage the tickets. */
+        revoke:     (id: string)       => request<{ message: string; tickets: Tickets }>(
+                                              'POST', `/tickets/${encodeURIComponent(id)}/revoke`, {}),
+
+        /** The tickets taken back that are not over yet. */
+        revoked:    ()                 => request<RevokedTickets>('GET', '/tickets/revoked'),
+
         issuerURL:  apiURL('/tickets/issuer.pem')
+
+    },
+
+    /** The drivers' accounts, for whoever may manage the tokens: let in, suspended, held to limits. */
+    drivers: {
+
+        get:       ()                                => request<Drivers>('GET', '/drivers'),
+
+        activate:  (id: string)                      => request<DriverChange>('POST', `/drivers/${encodeURIComponent(id)}/activate`, {}),
+
+        suspend:   (id: string, reason: string)      => request<DriverChange>('POST', `/drivers/${encodeURIComponent(id)}/suspend`, { reason: reason || undefined }),
+
+        /** The account's own limits; none set, this EMSP's hold again. */
+        limits:    (id: string, limits: TicketLimits) => request<DriverChange>('POST', `/drivers/${encodeURIComponent(id)}/limits`, limits)
 
     },
 

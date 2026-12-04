@@ -60,9 +60,11 @@ namespace cloud.charging.open.EMSP
             AddHandler(HTTPPath.Root + "v1/tickets",                    GetTickets,         HTTPMethod.GET);
             AddHandler(HTTPPath.Root + "v1/tickets",                    PostTicket,         HTTPMethod.POST);
             AddHandler(HTTPPath.Root + "v1/tickets/issuer.pem",         GetTicketIssuer,    HTTPMethod.GET);
+            AddHandler(HTTPPath.Root + "v1/tickets/revoked",            GetRevokedTickets,  HTTPMethod.GET);
             AddHandler(HTTPPath.Root + "v1/tickets/{id}",               GetTicket,          HTTPMethod.GET);
             AddHandler(HTTPPath.Root + "v1/tickets/{id}/start",         PostTicketStart,    HTTPMethod.POST);
             AddHandler(HTTPPath.Root + "v1/tickets/{id}/stop",          PostTicketStop,     HTTPMethod.POST);
+            AddHandler(HTTPPath.Root + "v1/tickets/{id}/revoke",        PostRevokeTicket,   HTTPMethod.POST);
 
         }
 
@@ -410,6 +412,63 @@ namespace cloud.charging.open.EMSP
 
         #endregion
 
+
+        #region (private) PostRevokeTicket(Request) / GetRevokedTickets(Request)
+
+        /// <summary>
+        /// POST /api/v1/tickets/{id}/revoke: a charging ticket taken back - one's
+        /// own, or anybody's for whoever may manage them.
+        /// </summary>
+        private async Task<HTTPResponse> PostRevokeTicket(HTTPRequest Request)
+        {
+
+            if (RefuseCrossSite(Request) is HTTPResponse crossSite)
+                return crossSite;
+
+            if (!TryGetUser(Request, out var user, out var unauthorized))
+                return unauthorized;
+
+            var own         = EMSP.IsAllowed(user, [ Permission.Run (EMSPAccess.Tickets) ]);
+            var everybodys  = EMSP.IsAllowed(user, [ Permission.Edit(EMSPAccess.Tickets) ]);
+
+            if (!own && !everybodys)
+                return RefusePermission(Request, user, [ Permission.Run(EMSPAccess.Tickets) ], null);
+
+            var id = TicketIdOf(Request);
+
+            // Somebody else's is none of theirs: the same 404 as one never issued.
+            if (!EMSP.IssuedTickets.TryGet(id, out var ticket) ||
+                (!everybodys && !String.Equals(ticket.Owner, user.Id.ToString(), StringComparison.OrdinalIgnoreCase)))
+                return ErrorJSON(Request, HTTPStatusCode.NotFound, $"This EMSP issued you no ticket '{id}'.");
+
+            var result = await EMSP.RevokeTicketAsync(ticket.Id, user);
+
+            if (!result.Success)
+                return NotChanged(Request, HTTPStatusCode.Conflict, result.Message, result.NotSaved);
+
+            return JSONResponse(Request, HTTPStatusCode.OK, new JObject(
+                       new JProperty("message",  result.Message),
+                       new JProperty("tickets",  EMSP.TicketsJSON(user.Id.ToString(), everybodys))
+                   ));
+
+        }
+
+        /// <summary>
+        /// GET /api/v1/tickets/revoked: the tickets taken back that are not over
+        /// yet - what a charge point operator refuses them by - behind the
+        /// sign-in, as the ticket issuer is.
+        /// </summary>
+        private Task<HTTPResponse> GetRevokedTickets(HTTPRequest Request)
+        {
+
+            if (!TryGetUser(Request, out _, out var unauthorized))
+                return Task.FromResult(unauthorized);
+
+            return Task.FromResult(JSONResponse(Request, HTTPStatusCode.OK, EMSP.RevokedTicketsJSON()));
+
+        }
+
+        #endregion
 
         #region (private) GetAccountCA(Request) / GetTicketIssuer(Request)
 

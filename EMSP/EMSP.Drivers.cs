@@ -68,6 +68,12 @@ namespace cloud.charging.open.EMSP
         /// </summary>
         public const String  CardTokenType       = "RFID";
 
+        /// <summary>
+        /// The OCPI token type an app identification a driver asked for is
+        /// filed under, from OCPI 2.2 on.
+        /// </summary>
+        public const String  AppTokenType        = "APP_USER";
+
         #endregion
 
         #region Properties
@@ -96,6 +102,8 @@ namespace cloud.charging.open.EMSP
             OwnerOnly.Directory(directory, problem => Log.Warning(problem, "cards", "security"));
 
             Cards = new DriverCardRegistry(directory);
+
+            BuildDriverAccounts();
 
             var waiting = Cards.All.Count(card => card.State == DriverCardState.Requested);
 
@@ -128,6 +136,7 @@ namespace cloud.charging.open.EMSP
                        new JProperty("everyone",  Everyone),
                        new JProperty("issuer",    BusinessDetails.Name),
                        new JProperty("waiting",   cards.Count(card => card.State == DriverCardState.Requested)),
+                       new JProperty("account",   OwnAccountJSON(Owner ?? "")),
                        new JProperty("cards",     new JArray(cards.Select(card => card.ToJSON())))
                    );
 
@@ -145,6 +154,9 @@ namespace cloud.charging.open.EMSP
                                                           String?  Label)
         {
 
+            if (WhyNotActive(User.Id.ToString()) is String notActive)
+                return Task.FromResult(OCPIOperationResult.Failed(notActive));
+
             if (!DriverCard.TryParseUID(UID, out var uid, out var error))
                 return Task.FromResult(OCPIOperationResult.Failed(error));
 
@@ -153,19 +165,157 @@ namespace cloud.charging.open.EMSP
 
             // A token of that UID that no driver brought: a card the operator
             // issued, or somebody's contract. Either way not this driver's.
-            if (!Cards.TryGet(uid, out _) &&
-                OCPIVersions.Any(version => Token_IdOf(uid) is { } tokenId && version.HasToken(tokenId)))
+            if (IsTokenElsewhere(uid))
                 return Task.FromResult(OCPIOperationResult.Failed($"The card {uid} is somebody else's."));
 
-            var card = new DriverCard(
-                           uid,
-                           User.Id.ToString(),
-                           label,
-                           DriverCardState.Requested,
-                           TimeProvider.GetUtcNow()
-                       );
+            return AddCardAsync(User,
+                                new DriverCard(
+                                    uid,
+                                    User.Id.ToString(),
+                                    label,
+                                    DriverCardState.Requested,
+                                    TimeProvider.GetUtcNow()
+                                ),
+                                $"The card {uid} was entered. It charges once this EMSP's operator lets it in.");
 
-            if (!Cards.TryAdd(card, out error, out var notSaved))
+        }
+
+        #endregion
+
+        #region RequestAppTokenAsync(User, Label)
+
+        /// <summary>
+        /// A driver asking for an identification of their own for an app,
+        /// rather than bringing a card: a UID this EMSP makes up, which no card
+        /// and no token here has, waiting for the operator as a card does.
+        /// </summary>
+        public Task<OCPIOperationResult> RequestAppTokenAsync(IUser    User,
+                                                              String?  Label)
+        {
+
+            if (WhyNotActive(User.Id.ToString()) is String notActive)
+                return Task.FromResult(OCPIOperationResult.Failed(notActive));
+
+            if (!DriverCard.TryParseLabel(Label, out var label, out var error))
+                return Task.FromResult(OCPIOperationResult.Failed(error));
+
+            String uid;
+            var    tries = 0;
+
+            // Eight random bytes: as long as a long card UID, and never one a
+            // card here has, nor a token.
+            do
+            {
+                uid = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(8));
+            }
+            while ((Cards.TryGet(uid, out _) || IsTokenElsewhere(uid)) && ++tries < 16);
+
+            if (tries >= 16)
+                return Task.FromResult(OCPIOperationResult.Failed("No identification nobody has was found. Try again."));
+
+            return AddCardAsync(User,
+                                new DriverCard(
+                                    uid,
+                                    User.Id.ToString(),
+                                    label,
+                                    DriverCardState.Requested,
+                                    TimeProvider.GetUtcNow(),
+                                    IsApp: true
+                                ),
+                                $"The app identification {uid} was made. It charges once this EMSP's operator lets it in.");
+
+        }
+
+        #endregion
+
+        #region IssueCardAsync(Owner, UID, Label, By)
+
+        /// <summary>
+        /// The operator handing a driver a card: entered for the driver and let
+        /// in at once - where the driver's account is let in and no card or
+        /// token here has that UID.
+        /// </summary>
+        public async Task<OCPIOperationResult> IssueCardAsync(String?  Owner,
+                                                              String?  UID,
+                                                              String?  Label,
+                                                              IUser    By)
+        {
+
+            var owner = Owner?.Trim() ?? "";
+
+            if (!User_Id.TryParse(owner, out var ownerId) || !ExtAPI.TryGetUser(ownerId, out var driver) || !IsDriver(driver))
+                return OCPIOperationResult.Failed($"There is no driver '{owner}' to hand a card to.");
+
+            if (WhyNotActive(driver.Id.ToString()) is not null)
+                return OCPIOperationResult.Failed($"The account '{driver.Id}' is {DriverAccount.StateText(AccountStateOf(driver.Id.ToString()))}: let it in first.");
+
+            if (!DriverCard.TryParseUID(UID, out var uid, out var error))
+                return OCPIOperationResult.Failed(error);
+
+            if (!DriverCard.TryParseLabel(Label, out var label, out error))
+                return OCPIOperationResult.Failed(error);
+
+            if (Cards.TryGet(uid, out _) || IsTokenElsewhere(uid))
+                return OCPIOperationResult.Failed($"The card {uid} is somebody's already.");
+
+            var added = await AddCardAsync(driver,
+                                           new DriverCard(
+                                               uid,
+                                               driver.Id.ToString(),
+                                               label,
+                                               DriverCardState.Requested,
+                                               TimeProvider.GetUtcNow()
+                                           ),
+                                           "");
+
+            if (!added.Success)
+                return added;
+
+            var approved = await ApproveCardAsync(uid, By);
+
+            if (!approved.Success && Cards.TryGet(uid, out var waiting))
+                Cards.TryRemove(waiting, out _, out _);
+
+            if (approved.Success)
+                Log.Notice($"'{By.Id}' handed the card {uid} to '{driver.Id}'.", "cards", "tokens");
+
+            return approved.Success
+                       ? OCPIOperationResult.Ok($"The card {uid} was handed to '{driver.Id}' and charges from now on.", approved.Data)
+                       : approved;
+
+        }
+
+        #endregion
+
+        #region (private) IsTokenElsewhere(UID)
+
+        /// <summary>
+        /// Whether a token of that UID is on one of the OCPI versions without
+        /// a driver's card behind it: a card the operator issued by hand, or a
+        /// contract.
+        /// </summary>
+        private Boolean IsTokenElsewhere(String UID)
+
+            => !Cards.TryGet(UID, out _) &&
+               Token_IdOf(UID) is { } tokenId &&
+               OCPIVersions.Any(version => version.HasToken(tokenId));
+
+        #endregion
+
+        #region (private) AddCardAsync(User, Card, Message)
+
+        /// <summary>
+        /// A card into the registry, waiting.
+        /// </summary>
+        private Task<OCPIOperationResult> AddCardAsync(IUser       User,
+                                                       DriverCard  Card,
+                                                       String      Message)
+        {
+
+            var uid   = Card.UID;
+            var card  = Card;
+
+            if (!Cards.TryAdd(card, out var error, out var notSaved))
             {
 
                 if (notSaved)
@@ -179,11 +329,11 @@ namespace cloud.charging.open.EMSP
 
             }
 
-            Log.Notice($"'{User.Id}' entered the card {uid}{(label is not null ? $" ('{label}')" : "")}; it waits to be let in.", "cards", "tokens");
+            Log.Notice($"'{User.Id}' {(card.IsApp ? "asked for the app identification" : "entered the card")} {uid}{(card.Label is not null ? $" ('{card.Label}')" : "")}; it waits to be let in.", "cards", "tokens");
 
             return Task.FromResult(
                        OCPIOperationResult.Ok(
-                           $"The card {uid} was entered. It charges once this EMSP's operator lets it in.",
+                           Message,
                            new JObject(new JProperty("card", card.ToJSON()))
                        )
                    );
@@ -210,6 +360,9 @@ namespace cloud.charging.open.EMSP
             if (card.State != DriverCardState.Requested)
                 return OCPIOperationResult.Failed($"The card {UID} does not wait to be let in: it is {DriverCard.StateText(card.State)}.");
 
+            if (WhyNotActive(card.Owner) is not null)
+                return OCPIOperationResult.Failed($"The card {UID} is of '{card.Owner}', whose account is {DriverAccount.StateText(AccountStateOf(card.Owner))}: let the account in first.");
+
             var contractId  = $"{PartyId.CountryCode}-{PartyId.PartyId}-C{card.UID}";
             var issued      = new List<OCPIVersion>();
 
@@ -220,7 +373,10 @@ namespace cloud.charging.open.EMSP
                                       new JObject(
                                           new JProperty("version",     version.Label),
                                           new JProperty("uid",         card.UID),
-                                          new JProperty("type",        CardTokenType),
+                                          new JProperty("type",        card.IsApp
+                                                                           // 2.1.1 has no APP_USER yet.
+                                                                           ? version.Label == "2.1.1" ? "OTHER" : AppTokenType
+                                                                           : CardTokenType),
                                           new JProperty("contractId",  contractId),
                                           new JProperty("whitelist",   String.IsNullOrWhiteSpace(Whitelist) ? "ALLOWED" : Whitelist),
                                           new JProperty("valid",       true)
@@ -643,6 +799,9 @@ namespace cloud.charging.open.EMSP
                 Log.Error($"'{User.Id}' asked for their account to be deleted, and Hermod declined: {deleted.Description?.FirstText()}", "web", "auth");
                 return OCPIOperationResult.Failed("The account was not deleted. Ask the operator of this EMSP.");
             }
+
+            if (!DriverAccounts.TryRemove(User.Id.ToString(), out var notRemoved))
+                Log.Warning($"'{User.Id}' deleted their account, and its record could not be taken out of the drivers' index: {notRemoved}", "drivers");
 
             Log.Notice($"'{User.Id}' deleted their account; their contracts were taken back and their cards taken away.", "web", "auth", "contracts", "cards");
 

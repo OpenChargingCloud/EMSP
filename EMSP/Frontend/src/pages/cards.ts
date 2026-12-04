@@ -49,12 +49,95 @@ export const cardsPage: Page = {
             if (store === null)
                 return;
 
+            const account = store.account;
+
             render(content, html`
                 <div class="cards">
+                    ${account && account.state !== 'active' && !store.everyone ? html`
+                        <div class="notice warn wide" id="account-state">
+                            ${account.message ?? (account.state === 'pending' ? 'Your account waits to be let in.' : 'Your account is suspended.')}
+                        </div>
+                    ` : nothing}
                     ${mayBring ? addCard() : nothing}
+                    ${mayBring ? addApp()  : nothing}
+                    ${mayManage ? issueCard() : nothing}
                     <section class="card wide" id="card-list">${list(store)}</section>
                 </div>
             `);
+
+        }
+
+
+        function addApp(): TemplateResult {
+
+            return html`
+                <section class="card wide">
+
+                    <h2><i class="fa-solid fa-mobile-screen"></i> An identification for an app</h2>
+
+                    <p class="hint">
+                        No card to hold up: this EMSP makes up a UID nobody has, which an app - or a charging
+                        station's screen - names you by. It charges once this EMSP's operator lets it in, as a card does.
+                    </p>
+
+                    <form id="app-form" class="form-stack" @submit=${makeApp}>
+
+                        <div class="form-grid">
+                            <label>Label
+                                <input type="text" name="label" maxlength="64" placeholder="optional, e.g. My phone" />
+                            </label>
+                        </div>
+
+                        <div class="form-actions">
+                            <button type="submit" class="btn primary">Make one</button>
+                            <span id="app-note"  class="form-notice" role="status"></span>
+                            <span id="app-error" class="form-error"  role="alert"></span>
+                        </div>
+
+                    </form>
+
+                </section>
+            `;
+
+        }
+
+
+        function issueCard(): TemplateResult {
+
+            return html`
+                <section class="card wide">
+
+                    <h2><i class="fa-solid fa-hand-holding"></i> Hand a driver a card</h2>
+
+                    <p class="hint">
+                        A card this EMSP hands out: it is the driver's at once, and charges at once - nobody has to let it in.
+                    </p>
+
+                    <form id="issue-form" class="form-stack" @submit=${issue}>
+
+                        <div class="form-grid">
+                            <label>Driver
+                                <input type="text" name="owner" required maxlength="64" autocomplete="off" spellcheck="false" placeholder="the driver's username" />
+                            </label>
+                            <label>UID
+                                <input type="text" name="uid" required maxlength="40" autocomplete="off" spellcheck="false"
+                                       placeholder="04:A2:B3:C4:D5:E6:F7" />
+                            </label>
+                            <label>Label
+                                <input type="text" name="label" maxlength="64" placeholder="optional" />
+                            </label>
+                        </div>
+
+                        <div class="form-actions">
+                            <button type="submit" class="btn primary">Hand it over</button>
+                            <span id="issue-note"  class="form-notice" role="status"></span>
+                            <span id="issue-error" class="form-error"  role="alert"></span>
+                        </div>
+
+                    </form>
+
+                </section>
+            `;
 
         }
 
@@ -143,6 +226,7 @@ export const cardsPage: Page = {
                 <tr data-uid="${card.uid}" class="${card.state === 'blocked' || card.state === 'rejected' ? 'dimmed' : ''}">
                     <td>
                         <code>${card.uid}</code>
+                        ${card.kind === 'app' ? html`<span class="badge card-kind">app</span>` : nothing}
                         ${card.label ? html`<div class="small muted">${card.label}</div>` : nothing}
                     </td>
                     ${everyone ? html`<td>${card.owner}</td>` : nothing}
@@ -181,10 +265,44 @@ export const cardsPage: Page = {
         }
 
 
-        async function bring(form: HTMLFormElement): Promise<void> {
+        function makeApp(event: SubmitEvent): void {
 
-            const error = must<HTMLElement>(content, '#card-error');
-            const note  = must<HTMLElement>(content, '#card-note');
+            event.preventDefault();
+
+            const form = event.currentTarget as HTMLFormElement;
+
+            void send(form, 'app', () => api.cards.addApp(field(form, 'label')));
+
+        }
+
+
+        function issue(event: SubmitEvent): void {
+
+            event.preventDefault();
+
+            const form = event.currentTarget as HTMLFormElement;
+
+            void send(form, 'issue', () => api.cards.issue(field(form, 'owner'), field(form, 'uid'), field(form, 'label')));
+
+        }
+
+
+        function bring(form: HTMLFormElement): Promise<void> {
+            return send(form, 'card', () => api.cards.add(field(form, 'uid'), field(form, 'label')));
+        }
+
+
+        /**
+         * A card entered, made up for an app, or handed out: the list as it is
+         * now, the form emptied, and what happened said beside it - or why
+         * not, with what was typed left where it is.
+         */
+        async function send(form:  HTMLFormElement,
+                            which: 'card' | 'app' | 'issue',
+                            ask:   () => Promise<CardChange>): Promise<void> {
+
+            const error = must<HTMLElement>(content, `#${which}-error`);
+            const note  = must<HTMLElement>(content, `#${which}-note`);
 
             error.textContent = '';
             note.textContent  = '';
@@ -192,7 +310,7 @@ export const cardsPage: Page = {
             try
             {
 
-                const answer = await api.cards.add(field(form, 'uid'), field(form, 'label'));
+                const answer = await ask();
 
                 if (cancelled)
                     return;

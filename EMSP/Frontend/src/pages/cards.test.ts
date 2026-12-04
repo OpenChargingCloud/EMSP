@@ -1,9 +1,11 @@
 /**
  * The RFID cards drawn, in a document of happy-dom, against a stand-in EMSP: a
  * driver enters a card and the form is emptied, blocks one and lets it charge
- * again, and is told why the EMSP refused; whoever may manage the tokens sees
- * every driver's, how many wait, and lets one in or turns it down with a
- * reason for its driver.
+ * again, and is told why the EMSP refused; asks for an identification for an
+ * app, which waits as a card does; and is told where the account waits.
+ * Whoever may manage the tokens sees every driver's, how many wait, lets one
+ * in or turns it down with a reason for its driver, and hands a driver a card
+ * that charges at once.
  */
 
 import { asked, field, open, refused, said, submit, until, type Asked } from '../../test/controller.ts';
@@ -11,7 +13,7 @@ import { asked, field, open, refused, said, submit, until, type Asked } from '..
 import { strict as assert }  from 'node:assert';
 import { describe, it }      from 'node:test';
 
-import type { Card, CardState, Cards } from '../api/client.ts';
+import type { Card, CardState, Cards, OwnAccount } from '../api/client.ts';
 
 const { cardsPage } = await import('./cards.ts');
 
@@ -41,8 +43,12 @@ function emsp({ method, path, body }: Asked): unknown {
         if (refuseCards)
             return refused(400, 'The card 04A2B3C4D5E6F7 is somebody else\'s.');
 
-        const { uid, label } = body as { uid: string; label?: string };
-        const card = { ...aCard(uid.replaceAll(':', '').toUpperCase(), 'requested'), label: label ?? null };
+        const { uid, label, app, owner } = body as { uid?: string; label?: string; app?: boolean; owner?: string };
+
+        const card: Card = app   ? { ...aCard('9F8E7D6C5B4A3928', 'requested'), label: label ?? null, kind: 'app' }
+                         : owner ? { ...aCard(uid!.replaceAll(':', '').toUpperCase(), 'active', owner), label: label ?? null }
+                         :         { ...aCard(uid!.replaceAll(':', '').toUpperCase(), 'requested'), label: label ?? null };
+
         held = { ...held, cards: [ card, ...held.cards ] };
         return { message: `The card ${card.uid} was entered.`, card, cards: held };
 
@@ -68,9 +74,10 @@ function emsp({ method, path, body }: Asked): unknown {
 
 }
 
-async function opened(cards: Card[], everyone: boolean, permissions: string[]): Promise<HTMLElement> {
+async function opened(cards: Card[], everyone: boolean, permissions: string[], account?: OwnAccount): Promise<HTMLElement> {
 
-    held        = { everyone, issuer: 'GraphDefined', waiting: cards.filter(card => card.state === 'requested').length, cards };
+    held        = { everyone, issuer: 'GraphDefined', waiting: cards.filter(card => card.state === 'requested').length, cards,
+                    ...(account ? { account } : {}) };
     refuseCards = false;
 
     return open(cardsPage, '/cards', permissions, emsp, root => root.querySelector('#card-list h2') !== null);
@@ -134,6 +141,31 @@ describe('a driver\'s cards', () => {
 
     });
 
+    it('ask for an identification for an app, which waits like a card and says it is one', async () => {
+
+        const root = await opened([], false, [ 'tokens:run' ]);
+
+        field(root, '#app-form', 'label').value = 'My phone';
+        submit(root, '#app-form');
+
+        await until(() => rowOf(root, '9F8E7D6C5B4A3928') !== null, 'the identification was not listed');
+
+        assert.deepEqual(asked.find(one => one.method === 'POST')!.body, { app: true, label: 'My phone' });
+        assert.equal(rowOf(root, '9F8E7D6C5B4A3928')!.querySelector('.card-kind')!.textContent, 'app');
+        assert.match(rowOf(root, '9F8E7D6C5B4A3928')!.textContent!, /waits to be let in/);
+        assert.match(root.querySelector('#app-note')!.textContent!, /was entered/);
+
+    });
+
+    it('say that the account waits, where it does', async () => {
+
+        const root = await opened([], false, [ 'tokens:run' ],
+                                  { state: 'pending', reason: null, message: 'Your account waits to be let in by this EMSP\'s operator.', limits: {} });
+
+        assert.match(root.querySelector('#account-state')!.textContent!, /waits to be let in by this EMSP's operator/);
+
+    });
+
 });
 
 
@@ -146,6 +178,7 @@ describe('every driver\'s cards', () => {
 
         assert.match(root.querySelector('#cards-waiting')!.textContent!, /One card waits/);
         assert.equal(root.querySelector('#card-form'), null, 'whoever only manages was offered to bring a card');
+        assert.equal(root.querySelector('#app-form'),  null, 'whoever only manages was offered an identification for an app');
         assert.match(rowOf(root, '0A0B0C0D')!.textContent!, /bobby/);
 
         buttonOf(root, '04A2B3C4D5E6F7', 'approve')!.click();
@@ -153,6 +186,23 @@ describe('every driver\'s cards', () => {
         await until(() => /charges/.test(rowOf(root, '04A2B3C4D5E6F7')!.textContent!), 'the card was not let in');
 
         assert.equal(root.querySelector('#cards-waiting'), null, 'still said to wait');
+
+    });
+
+    it('hand a driver a card, which charges at once', async () => {
+
+        const root = await opened([], true, [ 'tokens:edit' ]);
+
+        field(root, '#issue-form', 'owner').value = 'bobby';
+        field(root, '#issue-form', 'uid').value   = '0a:0b:0c:0d';
+        submit(root, '#issue-form');
+
+        await until(() => rowOf(root, '0A0B0C0D') !== null, 'the card handed out was not listed');
+
+        assert.deepEqual(asked.find(one => one.method === 'POST')!.body, { owner: 'bobby', uid: '0a:0b:0c:0d' });
+        assert.match(rowOf(root, '0A0B0C0D')!.textContent!, /bobby/);
+        assert.match(rowOf(root, '0A0B0C0D')!.textContent!, /charges/);
+        assert.equal(field(root, '#issue-form', 'owner').value, '', 'the form was not emptied');
 
     });
 

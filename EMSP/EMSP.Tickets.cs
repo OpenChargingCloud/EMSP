@@ -174,6 +174,9 @@ namespace cloud.charging.open.EMSP
                                                                       String?  Label)
         {
 
+            if (WhyNotActive(User.Id.ToString()) is String notActive)
+                return Task.FromResult(OCPIOperationResult.Failed(notActive));
+
             if (String.IsNullOrWhiteSpace(CSR))
                 return Task.FromResult(OCPIOperationResult.Failed("A 'csr' is required: a PKCS#10 certificate signing request in PEM, signed with the key it carries."));
 
@@ -339,6 +342,9 @@ namespace cloud.charging.open.EMSP
 
             var now = TimeProvider.GetUtcNow();
 
+            if (WhyNotActive(User.Id.ToString()) is String notActive)
+                return Refused(notActive);
+
             #region What it is
 
             if (!COSESign.TryParse(Request, out var message, out var error))
@@ -370,6 +376,13 @@ namespace cloud.charging.open.EMSP
 
             if (IssuedTickets.Contains(ticket.IdText))
                 return Refused($"A ticket {ticket.IdText} was signed before: every ticket has an id of its own.");
+
+            #endregion
+
+            #region Within the limits of this account
+
+            if (WhyBeyondLimits(User.Id.ToString(), ticket, now) is String beyond)
+                return Refused(beyond);
 
             #endregion
 
@@ -463,6 +476,119 @@ namespace cloud.charging.open.EMSP
 
         #endregion
 
+        #region WhyBeyondLimits(Owner, Ticket, Now)
+
+        /// <summary>
+        /// Why a ticket promises more than this account may be promised - or
+        /// null, where it does not. A limit that applies has to be named in
+        /// the ticket, no higher: a ticket that names none would promise
+        /// everything.
+        /// </summary>
+        public String? WhyBeyondLimits(String          Owner,
+                                       ChargingTicket  Ticket,
+                                       DateTimeOffset  Now)
+        {
+
+            var limits  = TicketLimitsOf(Owner);
+            var problems = new List<String>();
+
+            if (limits.MaxKW is Decimal kW && (Ticket.MaxKW is not Decimal ticketKW || ticketKW > kW))
+                problems.Add($"{kW} kW at the most");
+
+            if (limits.MaxKWh is Decimal kWh && (Ticket.MaxKWh is not Decimal ticketKWh || ticketKWh > kWh))
+                problems.Add($"{kWh} kWh at the most");
+
+            if (limits.MaxMinutes is UInt32 minutes && (Ticket.MaxMinutes is not UInt32 ticketMinutes || ticketMinutes > minutes))
+                problems.Add($"{minutes} minutes at the most");
+
+            if (limits.MaxValidityDays is UInt32 days && Ticket.NotAfter - Ticket.NotBefore > TimeSpan.FromDays(days))
+                problems.Add($"good for {days} day(s) at the most");
+
+            if (problems.Count > 0)
+                return $"A ticket of yours promises {String.Join(", ", problems)}.";
+
+            if (limits.MaxOpenTickets is UInt32 open && IssuedTickets.OfOwner(Owner).Count(issued => issued.IsOpen(Now)) >= open)
+                return $"You hold {open} ticket(s) that are not over, and that is as many as you may: take one back, or wait until one is over.";
+
+            return null;
+
+        }
+
+        #endregion
+
+        #region RevokeTicketAsync(Id, By)
+
+        /// <summary>
+        /// A charging ticket taken back: no start is made with it from now on,
+        /// the tokens of the starts made with it are blocked, and it is on the
+        /// list of the tickets taken back that a charge point operator reads.
+        /// </summary>
+        public async Task<OCPIOperationResult> RevokeTicketAsync(String  Id,
+                                                                 IUser   By)
+        {
+
+            var now = TimeProvider.GetUtcNow();
+
+            if (!IssuedTickets.TryRevoke(Id, By.Id.ToString(), now, out var revoked, out var error, out var notSaved))
+            {
+
+                if (notSaved)
+                    Log.Error($"'{By.Id}' took the ticket {Id} back, and that could not be written down, so it is still good: {error}", "tickets");
+
+                return notSaved
+                           ? OCPIOperationResult.Failed($"The ticket {Id} was not taken back and is still good: this EMSP could not write that down.", NotSaved: true)
+                           : OCPIOperationResult.Failed(error);
+
+            }
+
+            var ended = 0;
+
+            foreach (var start in TicketStarts.All.Where(start => String.Equals(start.TicketId, revoked.Id, StringComparison.OrdinalIgnoreCase) && !start.IsOver))
+            {
+                await EndTicketStartAsync(start, "ended", now);
+                ended++;
+            }
+
+            Log.Notice($"'{By.Id}' took the ticket {revoked.Id} of '{revoked.Owner}' back{(ended > 0 ? $"; the token(s) of {ended} start(s) with it are blocked" : "")}.", "tickets");
+
+            return OCPIOperationResult.Ok("The ticket was taken back: no start is made with it any more.");
+
+        }
+
+        #endregion
+
+        #region RevokedTicketsJSON()
+
+        /// <summary>
+        /// The tickets taken back that are not over yet - what a charge point
+        /// operator, or a station that decides on a ticket by itself, needs to
+        /// refuse them: their ids, and until when each would have been good.
+        /// </summary>
+        public JObject RevokedTicketsJSON()
+        {
+
+            var now = TimeProvider.GetUtcNow();
+
+            return new JObject(
+                       new JProperty("issuer",   TicketIssuer.Fingerprint),
+                       new JProperty("party",    TicketParty),
+                       new JProperty("created",  now.ToString("o")),
+                       new JProperty("revoked",  new JArray(
+                           IssuedTickets.All.
+                                         Where  (ticket => ticket.IsRevoked && ticket.NotAfter > now).
+                                         OrderBy(ticket => ticket.RevokedAt).
+                                         Select (ticket => new JObject(
+                                                               new JProperty("id",         ticket.Id),
+                                                               new JProperty("revokedAt",  ticket.RevokedAt!.Value.ToString("o")),
+                                                               new JProperty("notAfter",   ticket.NotAfter.ToString("o"))
+                                                           ))
+                       ))
+                   );
+
+        }
+
+        #endregion
+
         #region TicketsJSON(Owner, Everyone)
 
         /// <summary>
@@ -481,6 +607,7 @@ namespace cloud.charging.open.EMSP
                        new JProperty("everyone",         Everyone),
                        new JProperty("party",            TicketParty),
                        new JProperty("maxValidityDays",  (Int32) MaxTicketValidity.TotalDays),
+                       new JProperty("account",          OwnAccountJSON(Owner ?? "")),
                        new JProperty("issuer",           OwnKeyJSON(TicketIssuer)),
                        new JProperty("tickets",          new JArray(tickets.Select(ticket => ticket.ToJSON(now))))
                    );

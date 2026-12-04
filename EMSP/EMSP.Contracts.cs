@@ -260,7 +260,7 @@ namespace cloud.charging.open.EMSP
 
             Log.Notice($"'{User.Id}' signed up from {Request.RemoteSocket} and was put into the {EMSPAccess.Driver.Name} group.", "web", "auth", "contracts");
 
-            return null;
+            return RecordSignUp(User);
 
         }
 
@@ -280,6 +280,9 @@ namespace cloud.charging.open.EMSP
         {
 
             var now = TimeProvider.GetUtcNow();
+
+            if (WhyNotActive(User.Id.ToString()) is String notActive)
+                return ContractOperationResult.Failed(notActive);
 
             #region An eMAID nobody has
 

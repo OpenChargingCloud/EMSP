@@ -45,8 +45,12 @@ namespace cloud.charging.open.EMSP.Configuration
     /// </remarks>
     /// <param name="SelfSignUp">Whether anybody may sign up for an account and become a driver.</param>
     /// <param name="ValidityDays">How many days a contract certificate is good for.</param>
-    public sealed record ContractsConfiguration(Boolean?  SelfSignUp     = null,
-                                                UInt32?   ValidityDays   = null)
+    /// <param name="ApproveDrivers">Whether an account that signed up waits for the operator to let it in.</param>
+    /// <param name="TicketLimits">The most a charging ticket may promise, where a driver has no limits of their own.</param>
+    public sealed record ContractsConfiguration(Boolean?               SelfSignUp      = null,
+                                                UInt32?                ValidityDays    = null,
+                                                Boolean?               ApproveDrivers  = null,
+                                                Drivers.TicketLimits?  TicketLimits    = null)
     {
 
         #region Data
@@ -79,6 +83,12 @@ namespace cloud.charging.open.EMSP.Configuration
         /// </summary>
         public const UInt32   MaxValidityDays       = 3650;
 
+        /// <summary>
+        /// An account is let in the moment it signs up, unless the file says
+        /// otherwise: the operator decides on its cards anyway.
+        /// </summary>
+        public const Boolean  DefaultApproveDrivers = false;
+
         #endregion
 
 
@@ -96,13 +106,30 @@ namespace cloud.charging.open.EMSP.Configuration
             Configuration  = null;
             Error          = null;
 
-            if (!ConfigurationReader.TryReadBoolean(JSON, "selfSignUp",   SectionName,                                   out var selfSignUp,   out Error) ||
-                !ConfigurationReader.TryReadUInt32 (JSON, "validityDays", SectionName, MinValidityDays, MaxValidityDays, out var validityDays, out Error))
+            if (!ConfigurationReader.TryReadBoolean(JSON, "selfSignUp",     SectionName,                                   out var selfSignUp,     out Error) ||
+                !ConfigurationReader.TryReadUInt32 (JSON, "validityDays",   SectionName, MinValidityDays, MaxValidityDays, out var validityDays,   out Error) ||
+                !ConfigurationReader.TryReadBoolean(JSON, "approveDrivers", SectionName,                                   out var approveDrivers, out Error))
             {
                 return false;
             }
 
-            Configuration = new ContractsConfiguration(selfSignUp, validityDays);
+            Drivers.TicketLimits? ticketLimits = null;
+
+            if (JSON["ticketLimits"] is JToken limitsToken && limitsToken.Type != JTokenType.Null)
+            {
+
+                if (limitsToken is not JObject limitsJSON)
+                {
+                    Error = $"'{SectionName}.ticketLimits' must be a JSON object.";
+                    return false;
+                }
+
+                if (!Drivers.TicketLimits.TryParse(limitsJSON, $"{SectionName}.ticketLimits", (UInt32) EMSP.MaxTicketValidity.TotalDays, out ticketLimits, out Error))
+                    return false;
+
+            }
+
+            Configuration = new ContractsConfiguration(selfSignUp, validityDays, approveDrivers, ticketLimits);
             return true;
 
         }
@@ -121,6 +148,8 @@ namespace cloud.charging.open.EMSP.Configuration
 
             if (SelfSignUp.  HasValue)  json.Add("selfSignUp",   SelfSignUp.  Value);
             if (ValidityDays.HasValue)  json.Add("validityDays", ValidityDays.Value);
+            if (ApproveDrivers.HasValue) json.Add("approveDrivers", ApproveDrivers.Value);
+            if (TicketLimits is not null) json.Add("ticketLimits", TicketLimits.ToJSON());
 
             return json;
 
@@ -132,7 +161,7 @@ namespace cloud.charging.open.EMSP.Configuration
 
         public override String ToString()
 
-            => $"contracts ({(SelfSignUp ?? DefaultSelfSignUp ? "sign-up open" : "sign-up closed")}, {ValidityDays ?? DefaultValidityDays} days)";
+            => $"contracts ({(SelfSignUp ?? DefaultSelfSignUp ? "sign-up open" : "sign-up closed")}{(ApproveDrivers ?? DefaultApproveDrivers ? ", drivers let in by the operator" : "")}, {ValidityDays ?? DefaultValidityDays} days)";
 
         #endregion
 

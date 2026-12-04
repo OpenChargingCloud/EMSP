@@ -475,7 +475,7 @@ namespace cloud.charging.open.EMSP.Tests
         /// A key on P-256 made here, certified as the account's: the key, the
         /// certificate's id and the certificate.
         /// </summary>
-        private static async Task<(ECDsa Key, String Id, String PEM)> AccountKey(HttpClient HTTP, String? Label = null)
+        internal static async Task<(ECDsa Key, String Id, String PEM)> AccountKey(HttpClient HTTP, String? Label = null)
         {
 
             var key       = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -495,7 +495,7 @@ namespace cloud.charging.open.EMSP.Tests
         #region (private static) Ticket(Key, ...)
 
         /// <summary>A ticket for this EMSP from now for a day, with a fresh id.</summary>
-        private static ChargingTicket Ticket(ECDsa     Key,
+        internal static ChargingTicket Ticket(ECDsa     Key,
                                              Decimal?  MaxKW       = null,
                                              UInt32?   MaxMinutes  = null,
                                              Decimal?  MaxKWh      = null)
@@ -524,7 +524,7 @@ namespace cloud.charging.open.EMSP.Tests
         /// A ticket request as a driver's browser makes one: the ticket signed
         /// with the ticket key and - where given - with an account key.
         /// </summary>
-        private static Byte[] Request(ChargingTicket  Ticket,
+        internal static Byte[] Request(ChargingTicket  Ticket,
                                       ECDsa           TicketKey,
                                       ECDsa?          AccountKey,
                                       Byte[]?         AccountKeyId)
@@ -547,10 +547,10 @@ namespace cloud.charging.open.EMSP.Tests
         #region (private static) Public(Key) / Private(Key)
 
         /// <summary>A key made here, the way Styx's COSE takes it.</summary>
-        private static AsymmetricKeyParameter Public(ECDsa Key)
+        internal static AsymmetricKeyParameter Public(ECDsa Key)
             => PublicKeyFactory.CreateKey(Key.ExportSubjectPublicKeyInfo());
 
-        private static AsymmetricKeyParameter Private(ECDsa Key)
+        internal static AsymmetricKeyParameter Private(ECDsa Key)
             => PrivateKeyFactory.CreateKey(Key.ExportPkcs8PrivateKey());
 
         #endregion

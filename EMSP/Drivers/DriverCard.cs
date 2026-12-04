@@ -80,6 +80,7 @@ namespace cloud.charging.open.EMSP.Drivers
     /// <param name="ContractId">The contract its token is made out to, once it has one.</param>
     /// <param name="ChangedAt">When it was last blocked or let charge again, or null.</param>
     /// <param name="ChangedBy">Who did, or null.</param>
+    /// <param name="IsApp">Whether it is no card but an identification this EMSP made for an app: its token is an APP_USER's.</param>
     public sealed record DriverCard(String           UID,
                                     String           Owner,
                                     String?          Label,
@@ -90,7 +91,8 @@ namespace cloud.charging.open.EMSP.Drivers
                                     String?          Reason       = null,
                                     String?          ContractId   = null,
                                     DateTimeOffset?  ChangedAt    = null,
-                                    String?          ChangedBy    = null)
+                                    String?          ChangedBy    = null,
+                                    Boolean          IsApp        = false)
     {
 
         #region Data
@@ -211,7 +213,8 @@ namespace cloud.charging.open.EMSP.Drivers
                    new JProperty("reason",       Reason),
                    new JProperty("contractId",   ContractId),
                    new JProperty("changedAt",    ChangedAt?.  ToString("o")),
-                   new JProperty("changedBy",    ChangedBy)
+                   new JProperty("changedBy",    ChangedBy),
+                   new JProperty("kind",         IsApp ? "app" : "rfid")
                );
 
         #endregion
@@ -278,7 +281,8 @@ namespace cloud.charging.open.EMSP.Drivers
                        JSON.Value<String>("reason"),
                        JSON.Value<String>("contractId"),
                        changedAt,
-                       JSON.Value<String>("changedBy")
+                       JSON.Value<String>("changedBy"),
+                       JSON.Value<String>("kind") == "app"
                    );
 
             return true;

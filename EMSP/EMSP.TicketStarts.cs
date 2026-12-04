@@ -169,8 +169,14 @@ namespace cloud.charging.open.EMSP
 
             #region The ticket, and the request
 
+            if (WhyNotActive(User.Id.ToString()) is String notActive)
+                return Refused(notActive, TicketRefusal.Conflict);
+
             if (!TryTicketOf(User, TicketId, Ticket, now, out var ticket, out var error))
                 return Refused(error);
+
+            if (IssuedTickets.TryGet(ticket.IdText, out var issuedTicket) && issuedTicket.IsRevoked)
+                return Refused($"The ticket '{TicketId}' was taken back: no start is made with it.", TicketRefusal.Conflict);
 
             if (!TicketRequest.TryParse(Request, TicketRequest.StartType, out var start, out error))
                 return Refused(error);
@@ -438,6 +444,9 @@ namespace cloud.charging.open.EMSP
                 return null;
 
             if (start.IsOver)
+                return AllowedType.BLOCKED;
+
+            if (IssuedTickets.TryGet(start.TicketId, out var issued) && issued.IsRevoked)
                 return AllowedType.BLOCKED;
 
             if (start.TicketNotAfter <= TimeProvider.GetUtcNow())
