@@ -3,7 +3,8 @@
  * EMSP: whoever manages the tokens sees how many wait and lets one in,
  * suspends one with a reason for its driver - and nobody where the question was
  * cancelled, and never their own account -, and sets an account's limits,
- * where an emptied field is not said rather than 0.
+ * where an emptied field is not said rather than 0, and its conditions, where
+ * an emptied field is not asked and AC or DC alone is taken as it is chosen.
  */
 
 import { asked, field, open, refused, submit, until, type Asked } from '../../test/controller.ts';
@@ -11,17 +12,18 @@ import { asked, field, open, refused, submit, until, type Asked } from '../../te
 import { strict as assert }  from 'node:assert';
 import { describe, it }      from 'node:test';
 
-import type { Driver, DriverAccountState, Drivers, TicketLimits } from '../api/client.ts';
+import type { Driver, DriverAccountState, Drivers, TicketConditions, TicketLimits } from '../api/client.ts';
 
 const { driversPage } = await import('./drivers.ts');
 
 
 const defaults: TicketLimits = { maxKWh: 20, maxValidityDays: 30 };
+const asks:     TicketConditions = { countries: [ 'DE' ] };
 
 function aDriver(id: string, state: DriverAccountState): Driver {
     return { id, email: `${id}@example.org`, createdAt: '2026-12-01T10:00:00Z', state, since: '2026-12-01T10:00:00Z',
              decidedBy: null, reason: null, cards: 0, cardsWaiting: 0, accountKeys: 0, tickets: 0,
-             ownLimits: null, limits: defaults };
+             ownLimits: null, limits: defaults, ownConditions: null, conditions: asks };
 }
 
 let held: Drivers;
@@ -39,7 +41,7 @@ function emsp({ method, path, body }: Asked): unknown {
     if (path === '/drivers' && method === 'GET')
         return held;
 
-    const one = /^\/drivers\/([^/]+)\/(activate|suspend|limits)$/.exec(path);
+    const one = /^\/drivers\/([^/]+)\/(activate|suspend|limits|conditions)$/.exec(path);
 
     if (one && method === 'POST') {
 
@@ -53,6 +55,13 @@ function emsp({ method, path, body }: Asked): unknown {
             const own = Object.fromEntries(Object.entries(body as object).filter(([ , value ]) => value !== null)) as TicketLimits;
 
             held = changed(id!, { ownLimits: Object.keys(own).length === 0 ? null : own, limits: { ...defaults, ...own } });
+
+        }
+        else if (how === 'conditions') {
+
+            const own = Object.fromEntries(Object.entries(body as object).filter(([ , value ]) => value !== null)) as TicketConditions;
+
+            held = changed(id!, { ownConditions: Object.keys(own).length === 0 ? null : own, conditions: { ...asks, ...own } });
 
         }
         else
@@ -70,7 +79,7 @@ function emsp({ method, path, body }: Asked): unknown {
 
 async function opened(drivers: Driver[]): Promise<HTMLElement> {
 
-    held         = { approveDrivers: true, limits: defaults, waiting: drivers.filter(driver => driver.state === 'pending').length, drivers };
+    held         = { approveDrivers: true, limits: defaults, conditions: asks, waiting: drivers.filter(driver => driver.state === 'pending').length, drivers };
     refuseLimits = false;
 
     return open(driversPage, '/drivers', [ 'tokens:read', 'tokens:edit' ], emsp, root => root.querySelector('#driver-list h2') !== null);
@@ -150,8 +159,43 @@ describe('the drivers\' accounts', () => {
         assert.deepEqual(asked.find(one => one.method === 'POST')!.body,
                          { maxKW: null, maxKWh: 15, maxMinutes: null, maxValidityDays: null, maxOpenTickets: null });
 
+        assert.deepEqual(asked.find(one => one.method === 'POST' && one.path === '/drivers/bobby/conditions')!.body,
+                         { current: null, countries: null, cpos: null, evses: null },
+                         'the conditions left empty were said as something');
+
         assert.match(rowOf(root, 'bobby')!.querySelector('.driver-limits')!.textContent!, /15 kWh/);
         assert.match(rowOf(root, 'bobby')!.querySelector('.driver-limits')!.textContent!, /its own/);
+
+    });
+
+    it('set an account\'s conditions, a list written loosely taken as one', async () => {
+
+        const root = await opened([ aDriver('bobby', 'active') ]);
+
+        assert.match(root.querySelector('#drivers-approve')!.textContent!, /in DE/);
+
+        buttonOf(root, 'bobby', 'limit')!.click();
+        await until(() => root.querySelector('#limits-form') !== null, 'the conditions were not offered');
+
+        assert.equal(field(root, '#limits-form', 'countries').placeholder, 'DE');
+
+        const current = root.querySelector<HTMLSelectElement>('#limits-form select[name="current"]')!;
+        current.value = 'DC';
+
+        field(root, '#limits-form', 'countries').value = 'de at, DE';
+        field(root, '#limits-form', 'cpos').value      = 'de*gef';
+        submit(root, '#limits-form');
+
+        await until(() => root.querySelector('#limits-form') === null, 'the conditions were not saved');
+
+        assert.deepEqual(asked.find(one => one.method === 'POST' && one.path === '/drivers/bobby/conditions')!.body,
+                         { current: 'DC', countries: [ 'DE', 'AT' ], cpos: [ 'DE*GEF' ], evses: null });
+
+        const shown = rowOf(root, 'bobby')!.querySelector('.driver-conditions')!.textContent!;
+
+        assert.match(shown, /DC/);
+        assert.match(shown, /DE, AT/);
+        assert.match(shown, /its own/);
 
     });
 

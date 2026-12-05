@@ -46,7 +46,8 @@ namespace cloud.charging.open.EMSP.Tests
     /// asks: a start request signed by the ticket's key, countersigned by
     /// this EMSP with a token of this start alone and sent to a stub CPO as
     /// OCPI START_SESSION; the token ALLOWED there until the stop, and
-    /// BLOCKED after it - and every request it refuses.
+    /// BLOCKED after it - and every request it refuses, and every start
+    /// where a condition of the ticket does not hold.
     /// </summary>
     public class TicketStartTests : AEMSPTests
     {
@@ -56,6 +57,8 @@ namespace cloud.charging.open.EMSP.Tests
         private const String  EVSEId    = "DE*GEF*E1*1";
         private const String  EVSEUId   = "E1";
         private const String  OtherUId  = "E2";
+        private const String  MixedId   = "DE*GEF*E1*3";
+        private const String  MixedUId  = "E3";
         private const String  Location  = "LOC1";
 
         #endregion
@@ -475,6 +478,56 @@ namespace cloud.charging.open.EMSP.Tests
         #endregion
 
 
+        #region AStartWhereAConditionDoesNotHoldIsRefused(How)
+
+        /// <summary>
+        /// A ticket that says where it may be used starts there, and nowhere
+        /// else: not with DC at an EVSE of AC, not with AC at an EVSE of AC
+        /// and DC, not in another country, with another CPO or at another EVSE
+        /// - each refused, and nothing sent.
+        /// </summary>
+        [TestCase("held",                 HttpStatusCode.OK)]
+        [TestCase("DC at an AC EVSE",     HttpStatusCode.Conflict)]
+        [TestCase("AC at a mixed EVSE",   HttpStatusCode.Conflict)]
+        [TestCase("another country",      HttpStatusCode.Conflict)]
+        [TestCase("another CPO",          HttpStatusCode.Conflict)]
+        [TestCase("another EVSE",         HttpStatusCode.Conflict)]
+        public async Task AStartWhereAConditionDoesNotHoldIsRefused(String How, HttpStatusCode Expected)
+        {
+
+            await using var cpo          = await StubCPO.Start("2.2.1");
+            using var partner            = await PeeredWith(cpo, "2.2.1");
+
+            using var alice              = await SignedUp("alice");
+
+            var conditions               = How switch {
+                                               "DC at an AC EVSE"  => new TicketConditions(Current:   TicketCurrent.DC),
+                                               "another country"   => new TicketConditions(Countries: [ "AT" ]),
+                                               "another CPO"       => new TicketConditions(CPOs:      [ "DE*ABC" ]),
+                                               "another EVSE"      => new TicketConditions(EVSEs:     [ "DE*GEF*E1*2" ]),
+                                               _                   => new TicketConditions(TicketCurrent.AC, [ "DE", "AT" ], [ "DE*GEF" ], [ EVSEId, MixedId ])
+                                           };
+
+            var (ticketKey, ticket, id)  = await IssuedTicket(alice, conditions);
+            using var _                  = ticketKey;
+
+            var answer                   = await alice.PostAsync($"/api/v1/tickets/{id}/start", JSONBody(
+                                                                     new JProperty("ticket",   Convert.ToBase64String(ticket)),
+                                                                     new JProperty("request",  Convert.ToBase64String(StartRequest(ticket, ticketKey, How == "AC at a mixed EVSE" ? MixedId : EVSEId)))
+                                                                 ));
+            var text                     = await answer.Content.ReadAsStringAsync();
+
+            Assert.Multiple(() => {
+                Assert.That(answer.StatusCode,  Is.EqualTo(Expected), text);
+                Assert.That(cpo.Commands,       Has.Count.EqualTo(Expected == HttpStatusCode.OK ? 1 : 0), "a command went out");
+                if (How == "AC at a mixed EVSE")
+                    Assert.That(text, Does.Contain("AC_3_PHASE, DC"), "the connectors were not named");
+            });
+
+        }
+
+        #endregion
+
         #region (private) PeeredWith(CPO, Version)
 
         /// <summary>
@@ -551,27 +604,33 @@ namespace cloud.charging.open.EMSP.Tests
 
         #region (private static) PushLocation(Partner, Version) / PushSession(Partner, Version, Id, Token, AuthRef)
 
-        /// <summary>A location of DE*GEF with two EVSEs, PUT by the CPO.</summary>
+        /// <summary>
+        /// A location of DE*GEF with three EVSEs, PUT by the CPO: two of AC,
+        /// and one of AC and DC.
+        /// </summary>
         private static async Task PushLocation(HttpClient Partner, String Version)
         {
 
-            static JObject EVSE(String UId, String Id)
+            static JObject Connector(String Id, String PowerType)
+
+                => new (
+                       new JProperty("id",            Id),
+                       new JProperty("standard",      PowerType == "DC" ? "IEC_62196_T2_COMBO" : "IEC_62196_T2"),
+                       new JProperty("format",        PowerType == "DC" ? "CABLE"              : "SOCKET"),
+                       new JProperty("power_type",    PowerType),
+                       new JProperty("max_voltage",   PowerType == "DC" ? 920                  : 230),
+                       new JProperty("max_amperage",  PowerType == "DC" ? 200                  : 16),
+                       new JProperty("last_updated",  "2026-09-20T10:00:00Z")
+                   );
+
+            static JObject EVSE(String UId, String Id, params String[] PowerTypes)
 
                 => new (
                        new JProperty("uid",           UId),
                        new JProperty("evse_id",       Id),
                        new JProperty("status",        "AVAILABLE"),
-                       new JProperty("connectors",    new JArray(
-                           new JObject(
-                               new JProperty("id",            "1"),
-                               new JProperty("standard",      "IEC_62196_T2"),
-                               new JProperty("format",        "SOCKET"),
-                               new JProperty("power_type",    "AC_3_PHASE"),
-                               new JProperty("max_voltage",   230),
-                               new JProperty("max_amperage",  16),
-                               new JProperty("last_updated",  "2026-09-20T10:00:00Z")
-                           )
-                       )),
+                       new JProperty("connectors",    new JArray((PowerTypes.Length > 0 ? PowerTypes : [ "AC_3_PHASE" ]).
+                                                                     Select((powerType, at) => Connector((at + 1).ToString(), powerType)))),
                        new JProperty("last_updated",  "2026-09-20T10:00:00Z")
                    );
 
@@ -590,7 +649,7 @@ namespace cloud.charging.open.EMSP.Tests
                                    new JProperty("longitude",  "11.587")
                                )),
                                new JProperty("time_zone",     "Europe/Berlin"),
-                               new JProperty("evses",         new JArray(EVSE(EVSEUId, EVSEId), EVSE(OtherUId, "DE*GEF*E1*2"))),
+                               new JProperty("evses",         new JArray(EVSE(EVSEUId, EVSEId), EVSE(OtherUId, "DE*GEF*E1*2"), EVSE(MixedUId, MixedId, "AC_3_PHASE", "DC"))),
                                new JProperty("last_updated",  "2026-09-20T10:00:00Z")
                            );
 
@@ -601,12 +660,12 @@ namespace cloud.charging.open.EMSP.Tests
 
                 location.AddFirst(new JProperty("type", "ON_STREET"));
 
-                foreach (var connector in location["evses"]!.Select(evse => (JObject) evse["connectors"]![0]!))
+                foreach (var connector in location["evses"]!.SelectMany(evse => evse["connectors"]!).Cast<JObject>())
                 {
+                    connector["voltage"]   = connector["max_voltage"]!.Value<Int32>();
+                    connector["amperage"]  = connector["max_amperage"]!.Value<Int32>();
                     connector.Remove("max_voltage");
                     connector.Remove("max_amperage");
-                    connector["voltage"]   = 230;
-                    connector["amperage"]  = 16;
                 }
 
             }
@@ -825,7 +884,8 @@ namespace cloud.charging.open.EMSP.Tests
         /// key and an account key of the driver's, and signed by this EMSP:
         /// the ticket key, the ticket as it came back, its id.
         /// </summary>
-        private static async Task<(ECDsa Key, Byte[] Ticket, String Id)> IssuedTicket(HttpClient HTTP)
+        private static async Task<(ECDsa Key, Byte[] Ticket, String Id)> IssuedTicket(HttpClient         HTTP,
+                                                                                    TicketConditions?  Conditions  = null)
         {
 
             using var accountKey  = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -841,7 +901,8 @@ namespace cloud.charging.open.EMSP.Tests
                                         "DE*GDF",
                                         COSEKey.From((ECPublicKeyParameters) Public(ticketKey)),
                                         DateTimeOffset.FromUnixTimeSeconds(now.ToUnixTimeSeconds()),
-                                        DateTimeOffset.FromUnixTimeSeconds(now.AddDays(1).ToUnixTimeSeconds())
+                                        DateTimeOffset.FromUnixTimeSeconds(now.AddDays(1).ToUnixTimeSeconds()),
+                                        Conditions: Conditions
                                     );
 
             var request           = COSESign.Sign(ticket.Encode(),

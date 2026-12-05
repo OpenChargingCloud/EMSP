@@ -69,6 +69,7 @@ namespace cloud.charging.open.EMSP
             AddHandler(HTTPPath.Root + "v1/drivers/{id}/activate",       PostActivate,     HTTPMethod.POST);
             AddHandler(HTTPPath.Root + "v1/drivers/{id}/suspend",        PostSuspend,      HTTPMethod.POST);
             AddHandler(HTTPPath.Root + "v1/drivers/{id}/limits",         PostLimits,       HTTPMethod.POST);
+            AddHandler(HTTPPath.Root + "v1/drivers/{id}/conditions",     PostConditions,   HTTPMethod.POST);
 
             AddHandler(HTTPPath.Root + "v1/me/delete",             PostDeleteMe,  HTTPMethod.POST);
 
@@ -351,6 +352,28 @@ namespace cloud.charging.open.EMSP
                 return ErrorJSON(Request, HTTPStatusCode.BadRequest, error);
 
             return DriversAnswer(Request, await EMSP.SetDriverLimitsAsync(DriverIdOf(Request), user, limits));
+
+        }
+
+        /// <summary>
+        /// POST /api/v1/drivers/{id}/conditions with {"current", "countries",
+        /// "cpos", "evses"}, each optional: where the account's charging
+        /// tickets have to say they may be used; none set, what this EMSP asks
+        /// of every ticket again.
+        /// </summary>
+        private async Task<HTTPResponse> PostConditions(HTTPRequest Request)
+        {
+
+            if (!TryAuthorize(Request, Permission.Edit(EMSPAccess.Tokens), true, out var user, out var refused))
+                return refused;
+
+            if (!TryParseJSONObject(Request, out var json, out var errorResponse))
+                return errorResponse;
+
+            if (!Tickets.TicketConditions.TryParse(json, "conditions", out var conditions, out var error))
+                return ErrorJSON(Request, HTTPStatusCode.BadRequest, error);
+
+            return DriversAnswer(Request, await EMSP.SetDriverConditionsAsync(DriverIdOf(Request), user, conditions));
 
         }
 

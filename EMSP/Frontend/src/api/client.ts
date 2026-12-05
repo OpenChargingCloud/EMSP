@@ -325,6 +325,22 @@ export interface TicketLimits {
     maxOpenTickets?:   number;
 }
 
+/**
+ * Where a charge with a ticket may be made, version 2 of the ticket: each
+ * condition given holds, and of a list one entry. What the operator asks of
+ * an account's tickets has the same shape: each condition named, and no more
+ * than it allows.
+ */
+export interface TicketConditions {
+    current?:    'AC' | 'DC';
+    /** ISO 3166-1 alpha-2: "DE". */
+    countries?:  string[];
+    /** "DE*GEF". */
+    cpos?:       string[];
+    /** "DE*GEF*E2*1". */
+    evses?:      string[];
+}
+
 /** What a driver's own pages show of their account. */
 export interface OwnAccount {
     state:    DriverAccountState;
@@ -333,6 +349,8 @@ export interface OwnAccount {
     message:  string | null;
     /** The limits its tickets are held to. */
     limits:   TicketLimits;
+    /** Where its tickets have to say they may be used. */
+    conditions?: TicketConditions;
 }
 
 /** A driver's account as the operator sees it. */
@@ -354,6 +372,10 @@ export interface Driver {
     ownLimits:     TicketLimits | null;
     /** The limits that hold for it. */
     limits:        TicketLimits;
+    /** The conditions set for this account alone, or null where this EMSP's hold. */
+    ownConditions?: TicketConditions | null;
+    /** The conditions its tickets have to say. */
+    conditions?:   TicketConditions;
 }
 
 /** Every driver's account, as the operator's page reads them. */
@@ -362,6 +384,8 @@ export interface Drivers {
     approveDrivers:  boolean;
     /** This EMSP's limits for charging tickets. */
     limits:          TicketLimits;
+    /** What this EMSP asks of every ticket, where an account has no conditions of its own. */
+    conditions?:     TicketConditions;
     /** How many accounts wait to be let in. */
     waiting:         number;
     drivers:         Driver[];
@@ -484,6 +508,8 @@ export interface TicketRecord {
     /** When it was taken back, and by whom. */
     revokedAt?:          string | null;
     revokedBy?:          string | null;
+    /** Where it may be used, where it says. */
+    conditions?:         TicketConditions | null;
     status:              'valid' | 'expired' | 'pending' | 'revoked';
 }
 
@@ -655,7 +681,10 @@ export const api = {
         suspend:   (id: string, reason: string)      => request<DriverChange>('POST', `/drivers/${encodeURIComponent(id)}/suspend`, { reason: reason || undefined }),
 
         /** The account's own limits; none set, this EMSP's hold again. */
-        limits:    (id: string, limits: TicketLimits) => request<DriverChange>('POST', `/drivers/${encodeURIComponent(id)}/limits`, limits)
+        limits:    (id: string, limits: TicketLimits) => request<DriverChange>('POST', `/drivers/${encodeURIComponent(id)}/limits`, limits),
+
+        /** Where the account's tickets have to say they may be used; none set, what this EMSP asks of every ticket. */
+        conditions: (id: string, conditions: TicketConditions) => request<DriverChange>('POST', `/drivers/${encodeURIComponent(id)}/conditions`, conditions)
 
     },
 

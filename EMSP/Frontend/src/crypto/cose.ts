@@ -23,6 +23,25 @@ export const TICKET_CONTENT_TYPE = 'application/charging-ticket+cbor';
 /** The key identifier of a ticket's own signature: the key in the payload. */
 export const TICKET_KEY_ID: Bytes = new TextEncoder().encode('ticket');
 
+/** The version of the payload a ticket is written in: 2, with its conditions. */
+export const TICKET_VERSION = 2;
+
+
+/**
+ * Where a charge with a ticket may be made: each condition given holds, and
+ * of a list one entry. Whoever does not know a condition does not charge.
+ */
+export interface TicketConditions {
+    /** The kind of current: every connector of the EVSE AC, or every one DC. */
+    current?:    'AC' | 'DC';
+    /** The countries of the location, ISO 3166-1 alpha-2: "DE". */
+    countries?:  string[];
+    /** The charge point operators: "DE*GEF". */
+    cpos?:       string[];
+    /** The EVSEs, by their ids: "DE*GEF*E2*1". */
+    evses?:      string[];
+}
+
 
 /** What a charging ticket says. */
 export interface TicketSpec {
@@ -37,6 +56,7 @@ export interface TicketSpec {
     maxKW?:       number;
     maxMinutes?:  number;
     maxKWh?:      number;
+    conditions?:  TicketConditions;
 }
 
 /** One signature of a COSE_Sign, as it came. */
@@ -79,7 +99,7 @@ export async function ticketPayload(spec: TicketSpec): Promise<Bytes> {
 
     const payload: CBORMap = new Map<number | string, CBORValue>([
         [ 'typ',  'ChargingTicket' ],
-        [ 'v',    1 ],
+        [ 'v',    TICKET_VERSION ],
         [ 'id',   spec.id ],
         [ 'emsp', spec.emsp ],
         [ 'key',  key ],
@@ -95,6 +115,17 @@ export async function ticketPayload(spec: TicketSpec): Promise<Bytes> {
 
     if (limits.size > 0)
         payload.set('limits', limits);
+
+    const conditions: CBORMap = new Map();
+    const given = spec.conditions ?? {};
+
+    if (given.current   !== undefined)                                conditions.set('current',   given.current);
+    if (given.countries !== undefined && given.countries.length > 0)  conditions.set('countries', [ ...given.countries ]);
+    if (given.cpos      !== undefined && given.cpos.length      > 0)  conditions.set('cpos',      [ ...given.cpos ]);
+    if (given.evses     !== undefined && given.evses.length     > 0)  conditions.set('evses',     [ ...given.evses ]);
+
+    if (conditions.size > 0)
+        payload.set('conditions', conditions);
 
     return encode(payload);
 

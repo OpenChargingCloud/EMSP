@@ -1,9 +1,9 @@
-import { api, type AccountCertificate, type AccountKeys, type TicketLimits, type TicketRecord, type Tickets } from '../api/client';
+import { api, type AccountCertificate, type AccountKeys, type TicketConditions, type TicketLimits, type TicketRecord, type Tickets } from '../api/client';
 import { auth } from '../auth';
 import { generateTicketKey, newTicketId, ticketPayload, ticketRequest, toHex } from '../crypto/cose';
 import { certificateKeyId, createCSR, encryptedPrivateKeyPEM, fromPEM, generateContractKey, openEncryptedPrivateKey } from '../crypto/pkcs';
 import { download } from '../download';
-import { limitsText } from '../limits';
+import { conditionsText, limitsText, listOf, whyNotWithin } from '../limits';
 import { toTheMinute } from '../time';
 import { must } from '@node/html';
 import type { Page } from '@node/router';
@@ -279,6 +279,11 @@ export const ticketsPage: Page = {
             const limits  = store.account?.limits ?? {};
             const days    = daysOf(store);
 
+            // Where this account's tickets have to say they may be used: the
+            // fields start with all it allows, which may be narrowed.
+            const required  = store.account?.conditions ?? {};
+            const asked     = Object.keys(required).length > 0;
+
             return html`
                 <section class="card wide">
 
@@ -295,6 +300,12 @@ export const ticketsPage: Page = {
                     ${store.account ? html`
                         <p class="hint" id="ticket-limits">Your tickets are held to ${limitsText(limits)}.</p>
                     ` : nothing}
+
+                    <p class="hint" id="ticket-conditions">
+                        A ticket may say where it is used: of one kind of current, in some countries, with some
+                        charge point operators, at some EVSEs - and charges nowhere else. A field left empty holds everywhere.
+                        ${asked ? html`Your tickets have to say: <strong>${conditionsText(required)}</strong>.` : nothing}
+                    </p>
 
                     <form id="ticket-form" class="form-stack" @submit=${makeTicket}>
 
@@ -319,6 +330,25 @@ export const ticketsPage: Page = {
                             <label>At most, kWh
                                 <input type="number" name="maxKWh" min="0.1" step="0.1" max="${limits.maxKWh ?? ''}" ?required=${limits.maxKWh !== undefined}
                                        placeholder="${limits.maxKWh === undefined ? 'no limit' : `${limits.maxKWh} at the most`}" />
+                            </label>
+                            <label>Current
+                                <select name="current" ?required=${required.current !== undefined}>
+                                    ${required.current === undefined ? html`<option value="">AC or DC</option>` : nothing}
+                                    ${required.current !== 'DC' ? html`<option value="AC" ?selected=${required.current === 'AC'}>AC alone</option>` : nothing}
+                                    ${required.current !== 'AC' ? html`<option value="DC" ?selected=${required.current === 'DC'}>DC alone</option>` : nothing}
+                                </select>
+                            </label>
+                            <label>In the countries
+                                <input type="text" name="countries" .value=${required.countries?.join(', ') ?? ''} ?required=${required.countries !== undefined}
+                                       placeholder="anywhere - or DE, AT" autocomplete="off" />
+                            </label>
+                            <label>With the CPOs
+                                <input type="text" name="cpos" .value=${required.cpos?.join(', ') ?? ''} ?required=${required.cpos !== undefined}
+                                       placeholder="any - or DE*GEF" autocomplete="off" />
+                            </label>
+                            <label>At the EVSEs
+                                <input type="text" name="evses" .value=${required.evses?.join(', ') ?? ''} ?required=${required.evses !== undefined}
+                                       placeholder="any - or DE*GEF*E2*1" autocomplete="off" />
                             </label>
                             <label>Password for the ticket's key
                                 <input type="password" name="ticketPassword" required minlength="4" autocomplete="new-password" />
@@ -400,7 +430,10 @@ export const ticketsPage: Page = {
                     </td>
                     <td class="small muted">${formatTimestamp(ticket.notBefore, toTheMinute)}</td>
                     <td class="small muted">${formatTimestamp(ticket.notAfter,  toTheMinute)}</td>
-                    <td class="small">${limits.length === 0 ? html`<span class="muted">none</span>` : limits.join(', ')}</td>
+                    <td class="small">
+                        ${limits.length === 0 ? html`<span class="muted">none</span>` : limits.join(', ')}
+                        ${ticket.conditions ? html`<div class="muted ticket-conditions">${conditionsText(ticket.conditions)}</div>` : nothing}
+                    </td>
                     <td class="right">
                         ${open && (mine || mayManage) ? html`
                             <button type="button" class="btn small danger ticket-revoke" @click=${() => void revokeTicket(ticket)}>Take back</button>
@@ -503,6 +536,14 @@ export const ticketsPage: Page = {
                 return;
             }
 
+            const conditions = conditionsOf(form);
+            const notWithin  = whyNotWithin(tickets!.account?.conditions, conditions);
+
+            if (notWithin !== null) {
+                error.textContent = notWithin;
+                return;
+            }
+
             const file       = form.querySelector<HTMLInputElement>('[name="keyFile"]')?.files?.[0];
 
             if (file === undefined) {
@@ -540,7 +581,8 @@ export const ticketsPage: Page = {
                                              notAfter:    new Date(now + hours * 3_600_000),
                                              ...(Number.isNaN(maxKW)      ? {} : { maxKW }),
                                              ...(Number.isNaN(maxMinutes) ? {} : { maxMinutes: Math.round(maxMinutes) }),
-                                             ...(Number.isNaN(maxKWh)     ? {} : { maxKWh })
+                                             ...(Number.isNaN(maxKWh)     ? {} : { maxKWh }),
+                                             conditions
                                          });
 
                     const request      = await ticketRequest(payload, ticketKey.privateKey, accountKey, await certificateKeyId(certificate));
@@ -682,6 +724,23 @@ function whyBeyond(Limits: TicketLimits, MaxKW: number, MaxMinutes: number, MaxK
             return `Your tickets are held to ${limit} ${unit} at the most: say how many, up to ${limit}.`;
 
     return null;
+
+}
+
+/** The conditions typed into the ticket form: only those given. */
+function conditionsOf(Form: HTMLFormElement): TicketConditions {
+
+    const current    = field(Form, 'current', false);
+    const countries  = listOf(field(Form, 'countries', false));
+    const cpos       = listOf(field(Form, 'cpos',      false));
+    const evses      = listOf(field(Form, 'evses',     false));
+
+    return {
+        ...(current === 'AC' || current === 'DC' ? { current } : {}),
+        ...(countries ? { countries } : {}),
+        ...(cpos      ? { cpos }      : {}),
+        ...(evses     ? { evses }     : {})
+    };
 
 }
 

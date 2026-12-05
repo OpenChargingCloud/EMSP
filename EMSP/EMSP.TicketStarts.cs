@@ -201,6 +201,12 @@ namespace cloud.charging.open.EMSP
             if (at is null)
                 return Refused($"A start with a charging ticket needs OCPI 2.2.1 or later, and the EVSE '{start.EVSE}' is at '{places[0].Partner}', a roaming partner on OCPI {places[0].Version.Label}.", TicketRefusal.Conflict);
 
+            // Where the ticket says it may be used: each condition holds at this
+            // EVSE, or nothing is started - what can not be told does not hold.
+            if (ticket.Conditions is { IsEmpty: false } conditions &&
+                conditions.WhyNotHeldAt(at.Country, at.CPO, at.EVSEId, at.PowerTypes ?? []) is String notHeld)
+                return Refused(notHeld, TicketRefusal.Conflict);
+
             #endregion
 
             if (!TicketStarts.TryTakeNonce(start.NonceText, start.At, now, out error, out var notSaved))

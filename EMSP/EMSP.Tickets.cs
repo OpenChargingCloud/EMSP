@@ -377,6 +377,18 @@ namespace cloud.charging.open.EMSP
             if (IssuedTickets.Contains(ticket.IdText))
                 return Refused($"A ticket {ticket.IdText} was signed before: every ticket has an id of its own.");
 
+            if (ticket.Version < ChargingTicket.LatestVersion && !AcceptTicketsV1)
+                return Refused($"This EMSP signs charging tickets of version {ChargingTicket.LatestVersion} alone, and this one is of version {ticket.Version}.");
+
+            #endregion
+
+            #region Where it may be used, as this account's tickets have to say
+
+            var required = TicketConditionsOf(User.Id.ToString());
+
+            if (!required.IsEmpty && (ticket.Conditions ?? new TicketConditions()).WhyNotWithin(required) is String notWithin)
+                return Refused(notWithin);
+
             #endregion
 
             #region Within the limits of this account
@@ -439,7 +451,8 @@ namespace cloud.charging.open.EMSP
                                ticket.MaxKW,
                                ticket.MaxMinutes,
                                ticket.MaxKWh,
-                               now
+                               now,
+                               Conditions: ticket.Conditions
                            );
 
             if (!IssuedTickets.TryAdd(record, out error, out var notSaved))
@@ -450,6 +463,9 @@ namespace cloud.charging.open.EMSP
             }
 
             Log.Notice($"A charging ticket was signed for '{User.Id}', good from {ticket.NotBefore:yyyy-MM-dd HH:mm} until {ticket.NotAfter:yyyy-MM-dd HH:mm} UTC.", "tickets");
+
+            if (ticket.Version < ChargingTicket.LatestVersion)
+                Log.Warning($"The charging ticket {ticket.IdText} of '{User.Id}' was asked for in version {ticket.Version}: the app that asked writes version {ChargingTicket.LatestVersion} soon, or its tickets are refused once contracts.acceptTicketsV1 is off.", "tickets");
 
             var bytes    = issued.ToByteArray();
 

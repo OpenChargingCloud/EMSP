@@ -536,21 +536,48 @@ certificate as one PEM file. A driver takes a key back with
 `POST /api/v1/account-keys/{id}/revoke`; leaving takes every key back.
 
 A **charging ticket** says that whoever holds a key may charge - between two
-moments, within limits - on this EMSP's word, without saying who that is. It
-is a COSE_Sign (RFC 9052, CBOR tag 98) whose payload is a CBOR map:
+moments, within limits, under conditions - on this EMSP's word, without
+saying who that is. The format, the start and stop requests and test vectors
+are specified in the whitepaper
+[Charging Tickets](https://github.com/OpenChargingTechnology/Whitepapers/blob/master/ChargingTickets/README.md).
+It is a COSE_Sign (RFC 9052, CBOR tag 98) whose payload is a CBOR map:
 
 ```
 {
-  "typ":    "ChargingTicket",
-  "v":      1,
-  "id":     h'16 random bytes',
-  "emsp":   "DE*GDF",
-  "key":    { 1: 2, -1: 1, -2: h'x', -3: h'y' },     ; the ticket's key, a COSE_Key on P-256
-  "nbf":    1791560000,                              ; seconds since 1970
-  "exp":    1791646400,
-  "limits": { "kW": 22, "minutes": 120, "kWh": 40 }  ; each optional
+  "typ":        "ChargingTicket",
+  "v":          2,
+  "id":         h'16 random bytes',
+  "emsp":       "DE*GDF",
+  "key":        { 1: 2, -1: 1, -2: h'x', -3: h'y' },    ; the ticket's key, a COSE_Key on P-256
+  "nbf":        1791560000,                             ; seconds since 1970
+  "exp":        1791646400,
+  "limits":     { "kW": 22, "minutes": 120, "kWh": 40 }, ; each optional
+  "conditions": { "current": "AC", "countries": ["DE"], ; each optional
+                  "cpos": ["DE*GEF"], "evses": ["DE*GEF*E2*1"] }
 }
 ```
+
+**Conditions** say where a charge with the ticket may be made. Every one given
+has to hold, and within a list one entry is enough; `"AC"` or `"DC"` holds at
+an EVSE whose connectors are all of that current. A condition this EMSP does
+not know is refused - it does not sign the ticket, and does not start a
+charge with it - and so is an empty map or list. This EMSP checks them when a
+charge is started, at the EVSE the request names, from the locations its CPO
+pushed; a start where one does not hold is refused with 409, and nothing goes
+to the CPO.
+
+Whoever manages the tokens may **require** conditions:
+`contracts.ticketConditions` in the configuration for every ticket, and
+`POST /api/v1/drivers/{id}/conditions` with `{"current", "countries", "cpos",
+"evses"}` (null for "this EMSP's") for one account, condition by condition
+over this EMSP's. A request that does not name them, or names more than they
+allow, is refused: this EMSP adds nothing to what the driver signed. The
+driver sees them on the Keys & tickets page, which offers them.
+
+Everything is written in version 2. A request of version 1 - without
+conditions - is still signed while `contracts.acceptTicketsV1` is true, the
+default for now, with a warning in the log; set it to false once every app
+writes version 2.
 
 1. The driver's browser makes a key pair for this ticket alone and writes
    the payload - deterministic CBOR, the body's protected header

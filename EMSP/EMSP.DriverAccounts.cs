@@ -77,6 +77,20 @@ namespace cloud.charging.open.EMSP
         public TicketLimits           DefaultTicketLimits
             => (contractSettings.TicketLimits ?? new TicketLimits()).Over(new TicketLimits(MaxValidityDays: (UInt32) MaxTicketValidity.TotalDays));
 
+        /// <summary>
+        /// Where every charging ticket has to say it may be used, where a
+        /// driver has no conditions of their own: the configuration's.
+        /// </summary>
+        public Tickets.TicketConditions DefaultTicketConditions
+            => contractSettings.TicketConditions ?? new Tickets.TicketConditions();
+
+        /// <summary>
+        /// Whether a request for a ticket of version 1, without conditions,
+        /// is still signed.
+        /// </summary>
+        public Boolean                AcceptTicketsV1
+            => contractSettings.AcceptTicketsV1 ?? ContractsConfiguration.DefaultAcceptTicketsV1;
+
         #endregion
 
 
@@ -158,6 +172,21 @@ namespace cloud.charging.open.EMSP
 
         #endregion
 
+        #region TicketConditionsOf(Owner)
+
+        /// <summary>
+        /// Where the tickets of the given account have to say they may be
+        /// used: its own conditions, and where it has none of one, this
+        /// EMSP's.
+        /// </summary>
+        public Tickets.TicketConditions TicketConditionsOf(String Owner)
+
+            => DriverAccounts.TryGet(Owner, out var account) && account.Conditions is not null
+                   ? account.Conditions.Over(DefaultTicketConditions)
+                   : DefaultTicketConditions;
+
+        #endregion
+
         #region (private) RecordSignUp(User)
 
         /// <summary>
@@ -225,6 +254,7 @@ namespace cloud.charging.open.EMSP
             return new JObject(
                        new JProperty("approveDrivers",  ApproveDrivers),
                        new JProperty("limits",          DefaultTicketLimits.ToJSON()),
+                       new JProperty("conditions",      DefaultTicketConditions.ToJSON()),
                        new JProperty("waiting",         drivers.Count(user => AccountStateOf(user.Id.ToString()) == DriverAccountState.Pending)),
                        new JProperty("drivers",         new JArray(drivers.Select(user => DriverJSON(user, now))))
                    );
@@ -258,7 +288,9 @@ namespace cloud.charging.open.EMSP
                        new JProperty("accountKeys",  AccountCertificates.OfOwner(id).Count(certificate => certificate.IsValid(Now))),
                        new JProperty("tickets",      IssuedTickets.OfOwner(id).Count(ticket => ticket.IsOpen(Now))),
                        new JProperty("ownLimits",    account?.Limits?.ToJSON()),
-                       new JProperty("limits",       TicketLimitsOf(id).ToJSON())
+                       new JProperty("limits",       TicketLimitsOf(id).ToJSON()),
+                       new JProperty("ownConditions", account?.Conditions?.ToJSON()),
+                       new JProperty("conditions",   TicketConditionsOf(id).ToJSON())
                    );
 
         }
@@ -280,7 +312,8 @@ namespace cloud.charging.open.EMSP
                        new JProperty("state",   DriverAccount.StateText(account?.State ?? DriverAccountState.Active)),
                        new JProperty("reason",  account?.Reason),
                        new JProperty("message", WhyNotActive(Owner)),
-                       new JProperty("limits",  TicketLimitsOf(Owner).ToJSON())
+                       new JProperty("limits",  TicketLimitsOf(Owner).ToJSON()),
+                       new JProperty("conditions", TicketConditionsOf(Owner).ToJSON())
                    );
 
         }
@@ -402,7 +435,8 @@ namespace cloud.charging.open.EMSP
                                 By.Id.ToString(),
                                 reason,
                                 [.. blocked],
-                                account?.Limits
+                                account?.Limits,
+                                account?.Conditions
                             );
 
             if (!DriverAccounts.TryPut(account, suspended, out var error, out var notSaved))
@@ -469,6 +503,50 @@ namespace cloud.charging.open.EMSP
                            limits is null
                                ? $"'{Id}' has this EMSP's limits for charging tickets."
                                : $"'{Id}' has limits of their own for charging tickets."
+                       )
+                   );
+
+        }
+
+        #endregion
+
+        #region SetDriverConditionsAsync(Id, By, Conditions)
+
+        /// <summary>
+        /// The operator setting where an account's charging tickets have to say
+        /// they may be used, or taking that away with null or none set. They
+        /// count for the tickets asked for from now on.
+        /// </summary>
+        public Task<OCPIOperationResult> SetDriverConditionsAsync(String                     Id,
+                                                                  IUser                      By,
+                                                                  Tickets.TicketConditions?  Conditions)
+        {
+
+            if (!User_Id.TryParse(Id, out var userId) || !ExtAPI.TryGetUser(userId, out var user) || !IsDriver(user))
+                return Task.FromResult(OCPIOperationResult.Failed($"There is no driver '{Id}'."));
+
+            DriverAccounts.TryGet(Id, out var account);
+
+            var conditions  = Conditions is { IsEmpty: false } ? Conditions : null;
+
+            var changed     = account is not null
+                                  ? account with { Conditions = conditions }
+                                  : new DriverAccount(Id, DriverAccountState.Active, TimeProvider.GetUtcNow(), Conditions: conditions);
+
+            if (!DriverAccounts.TryPut(account, changed, out var error, out var notSaved))
+                return Task.FromResult(
+                           notSaved
+                               ? OCPIOperationResult.Failed($"The ticket conditions of '{Id}' are as they were: this EMSP could not write them down.", NotSaved: true)
+                               : OCPIOperationResult.Failed(error)
+                       );
+
+            Log.Notice($"'{By.Id}' set the ticket conditions of '{Id}' to {(conditions is null ? "this EMSP's" : conditions.ToJSON().ToString(Newtonsoft.Json.Formatting.None))}.", "drivers", "tickets");
+
+            return Task.FromResult(
+                       OCPIOperationResult.Ok(
+                           conditions is null
+                               ? $"The tickets of '{Id}' have to say what this EMSP asks of every ticket."
+                               : $"The tickets of '{Id}' have to say conditions of their own."
                        )
                    );
 

@@ -214,13 +214,18 @@ namespace cloud.charging.open.EMSP.OCPI
     /// <summary>
     /// Where an EVSE is, as far as a command to its CPO needs it: on which
     /// version and with which roaming partner, at which location, under
-    /// which uid - and its EVSE id, as a driver names it.
+    /// which uid - and its EVSE id, as a driver names it; and what the
+    /// conditions of a charging ticket ask of it: the country of its location,
+    /// its CPO, and the power types of its connectors.
     /// </summary>
-    public sealed record EVSEPlace(OCPIVersion     Version,
-                                   RemoteParty_Id  Partner,
-                                   String          Location,
-                                   String          EVSEUId,
-                                   String          EVSEId);
+    public sealed record EVSEPlace(OCPIVersion            Version,
+                                   RemoteParty_Id         Partner,
+                                   String                 Location,
+                                   String                 EVSEUId,
+                                   String                 EVSEId,
+                                   String?                Country     = null,
+                                   String                 CPO         = "",
+                                   IReadOnlyList<String>? PowerTypes  = null);
 
     /// <summary>
     /// How a CPO answered a command: whether it accepted it, and in a
@@ -429,12 +434,24 @@ namespace cloud.charging.open.EMSP.OCPI
                         evse.    Value<String>("uid") is not { Length: > 0 } evseUId)
                         continue;
 
+                    // The country of the location is ISO 3166-1 alpha-3 in OCPI, and
+                    // alpha-2 in a ticket's conditions.
+                    var country = location.Value<String>("country") is { Length: 3 } alpha3 &&
+                                  Country.TryParseAlpha3Code(alpha3.ToUpperInvariant(), out var found)
+                                      ? found.Alpha2Code.ToUpperInvariant()
+                                      : null;
+
                     Place = new EVSEPlace(
                                 this,
                                 RemoteParty_Id.From(countryCode, partyId, Role.CPO),
                                 locationId,
                                 evseUId,
-                                evse.Value<String>("evse_id") ?? evseUId
+                                evse.Value<String>("evse_id") ?? evseUId,
+                                country,
+                                $"{countryCode}*{partyId}".ToUpperInvariant(),
+                                [.. (evse["connectors"] as JArray ?? []).OfType<JObject>().
+                                        Select(connector => connector.Value<String>("power_type")).
+                                        OfType<String>()]
                             );
 
                     return true;

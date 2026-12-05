@@ -6,8 +6,9 @@
  * file or good for too long said without asking either; whoever manages the
  * tickets shown everybody's, with no form; one's own ticket taken back, and
  * the list of those taken back fetched; the limits of the account said, and a
- * ticket beyond them said without asking anybody; and a suspended account
- * said to be one.
+ * ticket beyond them said without asking anybody; the conditions the account
+ * has to name offered as they are, and a ticket beyond them said without
+ * asking anybody; and a suspended account said to be one.
  *
  * The passwords here are test values for a form in a document of happy-dom;
  * nothing is signed in and nothing leaves the process.
@@ -199,6 +200,30 @@ describe('the keys and tickets', () => {
         submit(root, '#ticket-form');
 
         await until(() => /held to 20 kWh/.test(root.querySelector('#ticket-error')!.textContent!), 'the limit was not said');
+
+        assert.equal(asked.filter(one => one.method === 'POST').length, 0);
+
+    });
+
+    it('offer the conditions the account has to name, and a ticket beyond them said without asking anybody', async () => {
+
+        const root = await opened([ 'tickets:run' ], false, { state: 'active', reason: null, message: null, limits: {},
+                                                              conditions: { current: 'AC', countries: [ 'DE', 'AT' ] } });
+
+        assert.match(root.querySelector('#ticket-conditions')!.textContent!, /AC, in DE, AT/);
+        assert.equal(field(root, '#ticket-form', 'countries').value,    'DE, AT');
+        assert.equal(field(root, '#ticket-form', 'countries').required, true, 'a condition asked was not asked for');
+        assert.equal(field(root, '#ticket-form', 'cpos').required,      false);
+
+        const current = root.querySelector<HTMLSelectElement>('#ticket-form select[name="current"]')!;
+        assert.deepEqual([ ...current.options ].map(option => option.value), [ 'AC' ], 'DC was offered where AC alone is asked');
+
+        field(root, '#ticket-form', 'ticketPassword').value  = 'test-only-ticket';
+        field(root, '#ticket-form', 'ticketPassword2').value = 'test-only-ticket';
+        field(root, '#ticket-form', 'countries').value       = 'DE, FR';
+        submit(root, '#ticket-form');
+
+        await until(() => /not in FR/.test(root.querySelector('#ticket-error')!.textContent!), 'the country beyond was not said');
 
         assert.equal(asked.filter(one => one.method === 'POST').length, 0);
 

@@ -49,7 +49,8 @@ namespace cloud.charging.open.EMSP.Tickets
                                       Decimal?         MaxKWh,
                                       DateTimeOffset   IssuedAt,
                                       DateTimeOffset?  RevokedAt  = null,
-                                      String?          RevokedBy  = null)
+                                      String?          RevokedBy  = null,
+                                      TicketConditions? Conditions = null)
     {
 
         /// <summary>Whether it was taken back.</summary>
@@ -83,6 +84,7 @@ namespace cloud.charging.open.EMSP.Tickets
                    new JProperty("issuedAt",            IssuedAt. ToString("o")),
                    new JProperty("revokedAt",           RevokedAt?.ToString("o")),
                    new JProperty("revokedBy",           RevokedBy),
+                   new JProperty("conditions",          Conditions is { IsEmpty: false } conditions ? conditions.ToJSON() : null),
                    new JProperty("status",              Status(Now))
                );
 
@@ -120,11 +122,18 @@ namespace cloud.charging.open.EMSP.Tickets
                 revokedAt = revoked;
             }
 
+            TicketConditions? conditions = null;
+
+            if (JSON["conditions"] is JObject conditionsJSON &&
+                !TicketConditions.TryParse(conditionsJSON, $"tickets.{id}.conditions", out conditions, out Error))
+                return false;
+
             Ticket = new IssuedTicket(id, owner, account, notBefore, notAfter,
                                       JSON["maxKW"].AsDecimalOrNull(), JSON.Value<UInt32?>("maxMinutes"), JSON["maxKWh"].AsDecimalOrNull(),
                                       issuedAt,
                                       revokedAt,
-                                      JSON.Value<String>("revokedBy"));
+                                      JSON.Value<String>("revokedBy"),
+                                      conditions);
             return true;
 
         }

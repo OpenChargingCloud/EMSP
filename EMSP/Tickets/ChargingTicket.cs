@@ -40,16 +40,23 @@ namespace cloud.charging.open.EMSP.Tickets
     /// </para>
     /// <code>
     /// {
-    ///   "typ":    "ChargingTicket",
-    ///   "v":      1,
-    ///   "id":     h'16 random bytes',
-    ///   "emsp":   "DE*GDF",
-    ///   "key":    { 1: 2, -1: 1, -2: h'x', -3: h'y' },     ; COSE_Key, P-256
-    ///   "nbf":    1791560000,                              ; seconds since 1970
-    ///   "exp":    1791646400,
-    ///   "limits": { "kW": 22, "minutes": 120, "kWh": 40 }  ; each optional
+    ///   "typ":        "ChargingTicket",
+    ///   "v":          2,
+    ///   "id":         h'16 random bytes',
+    ///   "emsp":       "DE*GDF",
+    ///   "key":        { 1: 2, -1: 1, -2: h'x', -3: h'y' },     ; COSE_Key, P-256
+    ///   "nbf":        1791560000,                              ; seconds since 1970
+    ///   "exp":        1791646400,
+    ///   "limits":     { "kW": 22, "minutes": 120, "kWh": 40 }, ; each optional
+    ///   "conditions": { "current": "AC", "countries": [ "DE" ],
+    ///                   "cpos": [ "DE*GEF" ], "evses": [ "DE*GEF*E2*1" ] }  ; each optional
     /// }
     /// </code>
+    /// <para>
+    /// Version 1 is the same without "conditions". This EMSP signs requests of
+    /// version 1 while its configuration lets it (contracts.acceptTicketsV1),
+    /// and starts with every ticket of either version it signed.
+    /// </para>
     /// <para>
     /// Nothing in it says who the driver is: the ticket key is made for this
     /// ticket alone, and the driver's own signature is taken off before the
@@ -69,14 +76,18 @@ namespace cloud.charging.open.EMSP.Tickets
     /// <param name="MaxKW">The most power a charge with it may draw, or null.</param>
     /// <param name="MaxMinutes">The longest a charge with it may take, or null.</param>
     /// <param name="MaxKWh">The most energy a charge with it may take, or null.</param>
-    public sealed record ChargingTicket(Byte[]          Id,
-                                        String          EMSP,
-                                        COSEKey         Key,
-                                        DateTimeOffset  NotBefore,
-                                        DateTimeOffset  NotAfter,
-                                        Decimal?        MaxKW       = null,
-                                        UInt32?         MaxMinutes  = null,
-                                        Decimal?        MaxKWh      = null)
+    /// <param name="Conditions">Where a charge with it may be made, or null: version 2 alone.</param>
+    /// <param name="Version">The version of the payload: 2, or 1 without conditions.</param>
+    public sealed record ChargingTicket(Byte[]             Id,
+                                        String             EMSP,
+                                        COSEKey            Key,
+                                        DateTimeOffset     NotBefore,
+                                        DateTimeOffset     NotAfter,
+                                        Decimal?           MaxKW       = null,
+                                        UInt32?            MaxMinutes  = null,
+                                        Decimal?           MaxKWh      = null,
+                                        TicketConditions?  Conditions  = null,
+                                        Int32              Version     = ChargingTicket.LatestVersion)
     {
 
         #region Data
@@ -84,8 +95,11 @@ namespace cloud.charging.open.EMSP.Tickets
         /// <summary>What "typ" says.</summary>
         public const String  Type          = "ChargingTicket";
 
-        /// <summary>The version of the payload.</summary>
-        public const Int32   Version       = 1;
+        /// <summary>The version of the payload a ticket is written in.</summary>
+        public const Int32   LatestVersion  = 2;
+
+        /// <summary>The first version, without conditions.</summary>
+        public const Int32   FirstVersion   = 1;
 
         /// <summary>The content type the body's protected header names.</summary>
         public const String  ContentType   = "application/charging-ticket+cbor";
@@ -132,7 +146,7 @@ namespace cloud.charging.open.EMSP.Tickets
 
             var payload  = new List<KeyValuePair<CBORValue, CBORValue>> {
                                new ("typ",   Type),
-                               new ("v",     Version),
+                               new ("v",     (Int64) Version),
                                new ("id",    Id),
                                new ("emsp",  EMSP),
                                new ("key",   Key.ToCBOR()),
@@ -142,6 +156,16 @@ namespace cloud.charging.open.EMSP.Tickets
 
             if (limits.Count > 0)
                 payload.Add(new ("limits", CBORValue.FromMap(limits)));
+
+            if (Conditions is { IsEmpty: false } conditions)
+            {
+
+                if (Version < LatestVersion)
+                    throw new InvalidOperationException($"A charging ticket of version {Version} has no conditions.");
+
+                payload.Add(new ("conditions", conditions.ToCBOR()));
+
+            }
 
             return CBORValue.FromMap(payload).ToByteArray(Deterministic);
 
@@ -216,6 +240,7 @@ namespace cloud.charging.open.EMSP.Tickets
                 Decimal?  maxKW      = null;
                 UInt32?   maxMinutes = null;
                 Decimal?  maxKWh     = null;
+                CBORValue? conditionsValue = null;
 
                 foreach (var (name, value) in CBORValue.Parse(Payload).AsMap())
                 {
@@ -243,14 +268,34 @@ namespace cloud.charging.open.EMSP.Tickets
                                 return false;
                             break;
 
+                        case "conditions":
+                            conditionsValue = value;
+                            break;
+
                     }
 
                 }
 
-                if (type != Type || version != Version)
+                if (type != Type || version is not (FirstVersion or LatestVersion))
                 {
-                    Error = $"It is no charging ticket of version {Version}: \"typ\" has to say \"{Type}\" and \"v\" {Version}.";
+                    Error = $"It is no charging ticket of a version this EMSP knows: \"typ\" has to say \"{Type}\" and \"v\" {LatestVersion} - or {FirstVersion}, the version before.";
                     return false;
+                }
+
+                TicketConditions? conditions = null;
+
+                if (conditionsValue is CBORValue givenConditions)
+                {
+
+                    if (version == FirstVersion)
+                    {
+                        Error = $"A charging ticket of version {FirstVersion} has no \"conditions\": they are of version {LatestVersion}.";
+                        return false;
+                    }
+
+                    if (!TicketConditions.TryReadCBOR(givenConditions, out conditions, out Error))
+                        return false;
+
                 }
 
                 if (id is null || id.Length != 16)
@@ -285,7 +330,9 @@ namespace cloud.charging.open.EMSP.Tickets
                              DateTimeOffset.FromUnixTimeSeconds(notAfter. Value),
                              maxKW,
                              maxMinutes,
-                             maxKWh
+                             maxKWh,
+                             conditions,
+                             (Int32) version
                          );
 
                 Error = null;

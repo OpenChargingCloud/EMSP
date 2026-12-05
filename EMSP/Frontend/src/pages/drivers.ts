@@ -1,10 +1,10 @@
-import { api, type Driver, type DriverChange, type Drivers, type TicketLimits } from '../api/client';
+import { api, type Driver, type DriverChange, type Drivers, type TicketConditions, type TicketLimits } from '../api/client';
 import { auth } from '../auth';
-import { limitsText } from '../limits';
+import { conditionsText, limitsText, listOf } from '../limits';
 import { toTheMinute } from '../time';
 import type { Page } from '@node/router';
 import { reloadButton, shell } from '@node/shell';
-import { errorMessage, formatTimestamp, numberField } from '@node/ui';
+import { errorMessage, field, formatTimestamp, numberField } from '@node/ui';
 import { anyFormTypedSinceDrawn, unsaved } from '@node/unsaved';
 import { html, nothing, render, type TemplateResult } from '@node/view';
 
@@ -51,7 +51,7 @@ export const driversPage: Page = {
             render(content, html`
                 <div class="cards">
                     <section class="card wide" id="driver-list">${list(store)}</section>
-                    ${driver ? limitsForm(driver, store.limits) : nothing}
+                    ${driver ? limitsForm(driver, store.limits, store.conditions ?? {}) : nothing}
                 </div>
             `);
 
@@ -68,7 +68,8 @@ export const driversPage: Page = {
                     ${drivers.approveDrivers
                           ? 'An account that signs up waits to be let in here, and may ask for nothing until then.'
                           : 'An account that signs up is let in at once. Set contracts.approveDrivers in the configuration to let each in by hand.'}
-                    Their tickets are held to ${limitsText(drivers.limits)}, where an account has no limits of its own.
+                    Their tickets are held to ${limitsText(drivers.limits)}, where an account has no limits of its own,
+                    and have to say where they are used: ${conditionsText(drivers.conditions)}.
                 </p>
 
                 ${drivers.waiting > 0 ? html`
@@ -125,6 +126,7 @@ export const driversPage: Page = {
                     <td class="small driver-limits">
                         ${limitsText(driver.limits)}
                         ${driver.ownLimits ? html`<div class="muted">its own</div>` : nothing}
+                        <div class="driver-conditions">${conditionsText(driver.conditions)}${driver.ownConditions ? html` <span class="muted">(its own)</span>` : nothing}</div>
                     </td>
                     <td class="right">
                         ${driver.state !== 'active' ? html`
@@ -141,9 +143,10 @@ export const driversPage: Page = {
         }
 
 
-        function limitsForm(driver: Driver, defaults: TicketLimits): TemplateResult {
+        function limitsForm(driver: Driver, defaults: TicketLimits, defaultConditions: TicketConditions): TemplateResult {
 
-            const own = driver.ownLimits ?? {};
+            const own     = driver.ownLimits ?? {};
+            const owned   = driver.ownConditions ?? {};
 
             return html`
                 <section class="card wide" data-for="${driver.id}">
@@ -175,8 +178,32 @@ export const driversPage: Page = {
                             </label>
                         </div>
 
+                        <p class="hint">
+                            Where a ticket of this account has to say it is used - and no more than that. A field left empty
+                            takes what this EMSP asks of every ticket: ${conditionsText(defaultConditions)}.
+                        </p>
+
+                        <div class="form-grid">
+                            <label>Current
+                                <select name="current">
+                                    <option value=""   ?selected=${owned.current === undefined}>${defaultConditions.current ? `this EMSP's: ${defaultConditions.current}` : 'AC or DC'}</option>
+                                    <option value="AC" ?selected=${owned.current === 'AC'}>AC alone</option>
+                                    <option value="DC" ?selected=${owned.current === 'DC'}>DC alone</option>
+                                </select>
+                            </label>
+                            <label>Countries
+                                <input type="text" name="countries" .value=${owned.countries?.join(', ') ?? ''} placeholder="${defaultConditions.countries?.join(', ') ?? 'any - or DE, AT'}" autocomplete="off" />
+                            </label>
+                            <label>CPOs
+                                <input type="text" name="cpos" .value=${owned.cpos?.join(', ') ?? ''} placeholder="${defaultConditions.cpos?.join(', ') ?? 'any - or DE*GEF'}" autocomplete="off" />
+                            </label>
+                            <label>EVSEs
+                                <input type="text" name="evses" .value=${owned.evses?.join(', ') ?? ''} placeholder="${defaultConditions.evses?.join(', ') ?? 'any'}" autocomplete="off" />
+                            </label>
+                        </div>
+
                         <div class="form-actions">
-                            <button type="submit" class="btn primary">Save the limits</button>
+                            <button type="submit" class="btn primary">Save the limits and conditions</button>
                             <button type="button" class="btn" id="limits-close" @click=${close}>Close</button>
                             <span id="limits-error" class="form-error" role="alert"></span>
                         </div>
@@ -248,10 +275,24 @@ export const driversPage: Page = {
                 maxOpenTickets:   numberField(form, 'maxOpenTickets')
             };
 
+            // A field left empty goes as null, too: not asked, this EMSP's.
+            const current     = field(form, 'current');
+            const conditions  = {
+                current:    current === 'AC' || current === 'DC' ? current : null,
+                countries:  listOf(field(form, 'countries')) ?? null,
+                cpos:       listOf(field(form, 'cpos'))      ?? null,
+                evses:      listOf(field(form, 'evses'))     ?? null
+            } as unknown as TicketConditions;
+
             try
             {
 
-                const answer = await api.drivers.limits(limiting, limits);
+                await api.drivers.limits(limiting, limits);
+
+                if (cancelled)
+                    return;
+
+                const answer = await api.drivers.conditions(limiting, conditions);
 
                 if (cancelled)
                     return;

@@ -47,10 +47,14 @@ namespace cloud.charging.open.EMSP.Configuration
     /// <param name="ValidityDays">How many days a contract certificate is good for.</param>
     /// <param name="ApproveDrivers">Whether an account that signed up waits for the operator to let it in.</param>
     /// <param name="TicketLimits">The most a charging ticket may promise, where a driver has no limits of their own.</param>
+    /// <param name="TicketConditions">Where every charging ticket has to say it may be used, where a driver has no conditions of their own.</param>
+    /// <param name="AcceptTicketsV1">Whether a request for a ticket of version 1, without conditions, is still signed - for the time the apps take to write version 2.</param>
     public sealed record ContractsConfiguration(Boolean?               SelfSignUp      = null,
                                                 UInt32?                ValidityDays    = null,
-                                                Boolean?               ApproveDrivers  = null,
-                                                Drivers.TicketLimits?  TicketLimits    = null)
+                                                Boolean?                   ApproveDrivers    = null,
+                                                Drivers.TicketLimits?      TicketLimits      = null,
+                                                Tickets.TicketConditions?  TicketConditions  = null,
+                                                Boolean?                   AcceptTicketsV1   = null)
     {
 
         #region Data
@@ -89,6 +93,14 @@ namespace cloud.charging.open.EMSP.Configuration
         /// </summary>
         public const Boolean  DefaultApproveDrivers = false;
 
+        /// <summary>
+        /// Whether a request for a ticket of version 1 is signed, where the
+        /// file says nothing: yes, for now - the apps that write version 1
+        /// keep working until they write version 2, and a later release turns
+        /// it off.
+        /// </summary>
+        public const Boolean  DefaultAcceptTicketsV1 = true;
+
         #endregion
 
 
@@ -108,7 +120,8 @@ namespace cloud.charging.open.EMSP.Configuration
 
             if (!ConfigurationReader.TryReadBoolean(JSON, "selfSignUp",     SectionName,                                   out var selfSignUp,     out Error) ||
                 !ConfigurationReader.TryReadUInt32 (JSON, "validityDays",   SectionName, MinValidityDays, MaxValidityDays, out var validityDays,   out Error) ||
-                !ConfigurationReader.TryReadBoolean(JSON, "approveDrivers", SectionName,                                   out var approveDrivers, out Error))
+                !ConfigurationReader.TryReadBoolean(JSON, "approveDrivers", SectionName,                                   out var approveDrivers, out Error) ||
+                !ConfigurationReader.TryReadBoolean(JSON, "acceptTicketsV1", SectionName,                                  out var ticketsV1,      out Error))
             {
                 return false;
             }
@@ -129,7 +142,23 @@ namespace cloud.charging.open.EMSP.Configuration
 
             }
 
-            Configuration = new ContractsConfiguration(selfSignUp, validityDays, approveDrivers, ticketLimits);
+            Tickets.TicketConditions? ticketConditions = null;
+
+            if (JSON["ticketConditions"] is JToken conditionsToken && conditionsToken.Type != JTokenType.Null)
+            {
+
+                if (conditionsToken is not JObject conditionsJSON)
+                {
+                    Error = $"'{SectionName}.ticketConditions' must be a JSON object.";
+                    return false;
+                }
+
+                if (!Tickets.TicketConditions.TryParse(conditionsJSON, $"{SectionName}.ticketConditions", out ticketConditions, out Error))
+                    return false;
+
+            }
+
+            Configuration = new ContractsConfiguration(selfSignUp, validityDays, approveDrivers, ticketLimits, ticketConditions, ticketsV1);
             return true;
 
         }
@@ -150,6 +179,8 @@ namespace cloud.charging.open.EMSP.Configuration
             if (ValidityDays.HasValue)  json.Add("validityDays", ValidityDays.Value);
             if (ApproveDrivers.HasValue) json.Add("approveDrivers", ApproveDrivers.Value);
             if (TicketLimits is not null) json.Add("ticketLimits", TicketLimits.ToJSON());
+            if (TicketConditions is not null) json.Add("ticketConditions", TicketConditions.ToJSON());
+            if (AcceptTicketsV1.HasValue) json.Add("acceptTicketsV1", AcceptTicketsV1.Value);
 
             return json;
 
