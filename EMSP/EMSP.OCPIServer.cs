@@ -205,7 +205,6 @@ namespace cloud.charging.open.EMSP
 
             UseConnections(new ConnectionRules {
                                Types                  = [ ConnectionType.CPO ],
-                               OCPP1_6                = false,
                                NamesTheNodeItLeadsTo  = false
                            },
                            $"emsp@{Environment.MachineName}",
