@@ -276,7 +276,7 @@ namespace cloud.charging.open.EMSP.Tests
 
         [TestCase("too long")]
         [TestCase("another EMSP")]
-        [TestCase("begun an hour ago")]
+        [TestCase("begun before the day")]
         [TestCase("over")]
         [TestCase("seen before")]
         public async Task ATicketOutsideTheRulesIsRefused(String How)
@@ -292,7 +292,7 @@ namespace cloud.charging.open.EMSP.Tests
             ticket = How switch {
                          "too long"           => ticket with { NotAfter  = ticket.NotBefore.AddDays(31) },
                          "another EMSP"       => ticket with { EMSP      = "DE*XYZ" },
-                         "begun an hour ago"  => ticket with { NotBefore = now.AddHours(-1) },
+                         "begun before the day" => ticket with { NotBefore = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero).AddHours(-1) },
                          "over"               => ticket with { NotBefore = now.AddDays(-2), NotAfter = now.AddDays(-1) },
                          _                    => ticket
                      };

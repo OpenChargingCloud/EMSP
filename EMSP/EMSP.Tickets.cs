@@ -83,6 +83,23 @@ namespace cloud.charging.open.EMSP
         /// <summary>How far a driver's clock may be behind this EMSP's when a ticket begins.</summary>
         public static readonly TimeSpan  TicketClockSkew             = TimeSpan.FromMinutes(5);
 
+        /// <summary>
+        /// The earliest a ticket asked for now may begin: the start of the
+        /// day, in UTC - or five minutes ago, where that is earlier. An app
+        /// that takes the start of the day, as every app does for a ticket of
+        /// the offline profile, does not say the second it asked.
+        /// </summary>
+        public static DateTimeOffset EarliestTicketStart(DateTimeOffset Now)
+        {
+
+            var startOfDay = new DateTimeOffset(Now.UtcDateTime.Date, TimeSpan.Zero);
+
+            return Now - TicketClockSkew < startOfDay
+                       ? Now - TicketClockSkew
+                       : startOfDay;
+
+        }
+
         /// <summary>How long the two keys' own certificates are good for.</summary>
         private static readonly TimeSpan  OwnKeyValidity             = TimeSpan.FromDays(3653);
 
@@ -455,8 +472,8 @@ namespace cloud.charging.open.EMSP
             if (ticket.NotAfter <= now)
                 return Refused("The ticket is over already.");
 
-            if (ticket.NotBefore < now - TicketClockSkew)
-                return Refused($"The ticket begins in the past: from now on, or later. Is the clock of the device that made it {(now - ticket.NotBefore).TotalMinutes:0} minutes behind?");
+            if (ticket.NotBefore < EarliestTicketStart(now))
+                return Refused($"The ticket begins in the past: at the start of this day (UTC) at the earliest, {EarliestTicketStart(now):yyyy-MM-dd HH:mm} UTC. Is the clock of the device that made it behind?");
 
             if (ticket.NotAfter - ticket.NotBefore > MaxTicketValidity)
                 return Refused($"A ticket is good for {MaxTicketValidity.TotalDays:0} days at the most.");
@@ -721,6 +738,7 @@ namespace cloud.charging.open.EMSP
                        new JProperty("maxValidityDays",  (Int32) MaxTicketValidity.TotalDays),
                        new JProperty("algorithms",       new JArray(SignatureAlgorithms.Select(algorithm => algorithm.Name))),
                        new JProperty("account",          OwnAccountJSON(Owner ?? "")),
+                       new JProperty("offline",          OfflineTicketsJSON(Owner ?? "")),
                        new JProperty("issuer",           OwnKeyJSON(TicketIssuer)),
                        new JProperty("tickets",          new JArray(tickets.Select(ticket => ticket.ToJSON(now))))
                    );

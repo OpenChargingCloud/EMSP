@@ -51,6 +51,7 @@ namespace cloud.charging.open.EMSP.Configuration
     /// <param name="AcceptTicketsV1">Whether a request for a ticket of version 1, without conditions, is still signed - for the time the apps take to write version 2.</param>
     /// <param name="SignatureAlgorithms">The algorithms an account key and a ticket key may be of, the first what this EMSP makes its own keys of: ML-DSA-44-Ed25519 alone, unless the file says otherwise.</param>
     /// <param name="TicketStatusHours">How many hours a signed status list of the tickets - the tickets taken back, for a station that decides by itself - may be believed.</param>
+    /// <param name="OfflineTickets">The one kind of ticket every app asks for to charge at a station offline: its limits, how many days it is good for and how many an app holds - the same for all, so that the limits single nobody out. Where the file says nothing, the ticket limits of this EMSP.</param>
     public sealed record ContractsConfiguration(Boolean?               SelfSignUp      = null,
                                                 UInt32?                ValidityDays    = null,
                                                 Boolean?                   ApproveDrivers    = null,
@@ -58,7 +59,8 @@ namespace cloud.charging.open.EMSP.Configuration
                                                 Tickets.TicketConditions?  TicketConditions  = null,
                                                 Boolean?                   AcceptTicketsV1   = null,
                                                 IReadOnlyList<org.GraphDefined.Vanaheimr.Illias.COSEAlgorithm>?  SignatureAlgorithms  = null,
-                                                UInt32?                    TicketStatusHours = null)
+                                                UInt32?                    TicketStatusHours = null,
+                                                Drivers.TicketLimits?      OfflineTickets    = null)
     {
 
         #region Data
@@ -200,6 +202,28 @@ namespace cloud.charging.open.EMSP.Configuration
 
             }
 
+            Drivers.TicketLimits? offlineTickets = null;
+
+            if (JSON["offlineTickets"] is JToken offlineToken && offlineToken.Type != JTokenType.Null)
+            {
+
+                if (offlineToken is not JObject offlineJSON)
+                {
+                    Error = $"'{SectionName}.offlineTickets' must be a JSON object.";
+                    return false;
+                }
+
+                if (!Drivers.TicketLimits.TryParse(offlineJSON, $"{SectionName}.offlineTickets", (UInt32) EMSP.MaxTicketValidity.TotalDays, out offlineTickets, out Error))
+                    return false;
+
+                if (offlineTickets.MaxKWh is null && offlineTickets.MaxMinutes is null)
+                {
+                    Error = $"'{SectionName}.offlineTickets' names \"maxKWh\" or \"maxMinutes\": a station offline starts on no ticket without a limit.";
+                    return false;
+                }
+
+            }
+
             Tickets.TicketConditions? ticketConditions = null;
 
             if (JSON["ticketConditions"] is JToken conditionsToken && conditionsToken.Type != JTokenType.Null)
@@ -216,7 +240,7 @@ namespace cloud.charging.open.EMSP.Configuration
 
             }
 
-            Configuration = new ContractsConfiguration(selfSignUp, validityDays, approveDrivers, ticketLimits, ticketConditions, ticketsV1, signatureAlgorithms, statusHours);
+            Configuration = new ContractsConfiguration(selfSignUp, validityDays, approveDrivers, ticketLimits, ticketConditions, ticketsV1, signatureAlgorithms, statusHours, offlineTickets);
             return true;
 
         }
@@ -241,6 +265,7 @@ namespace cloud.charging.open.EMSP.Configuration
             if (AcceptTicketsV1.HasValue) json.Add("acceptTicketsV1", AcceptTicketsV1.Value);
             if (SignatureAlgorithms is not null) json.Add("signatureAlgorithms", new JArray(SignatureAlgorithms.Select(algorithm => algorithm.Name)));
             if (TicketStatusHours.HasValue) json.Add("ticketStatusHours", TicketStatusHours.Value);
+            if (OfflineTickets is not null) json.Add("offlineTickets", OfflineTickets.ToJSON());
 
             return json;
 

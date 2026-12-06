@@ -22,6 +22,7 @@ using Newtonsoft.Json.Linq;
 using org.GraphDefined.Vanaheimr.Illias;
 
 using cloud.charging.open.EMSP.Configuration;
+using cloud.charging.open.EMSP.Drivers;
 using cloud.charging.open.EMSP.Tickets;
 
 #endregion
@@ -135,6 +136,72 @@ namespace cloud.charging.open.EMSP
             {
                 ticketStatusStale = true;
             }
+        }
+
+        #endregion
+
+        #region OfflineTicketsOf(Owner)
+
+        /// <summary>
+        /// The one kind of ticket an app of the given account asks for to
+        /// charge at a station offline: the offline profile of this EMSP
+        /// (contracts.offlineTickets, or its ticket limits), each limit no
+        /// higher than the account's own - or null, where neither names a
+        /// limit of energy or time, as a station offline starts on no ticket
+        /// without one. Every app asks for exactly this, beginning at the
+        /// start of the day in UTC, so that no ticket's limits or start single
+        /// its holder out among the others.
+        /// </summary>
+        public TicketLimits? OfflineTicketsOf(String Owner)
+        {
+
+            var profile  = contractSettings.OfflineTickets ?? DefaultTicketLimits;
+            var account  = TicketLimitsOf(Owner);
+
+            var offline  = new TicketLimits(Lower(profile.MaxKW,           account.MaxKW),
+                                            Lower(profile.MaxKWh,          account.MaxKWh),
+                                            Lower(profile.MaxMinutes,      account.MaxMinutes),
+                                            Lower(profile.MaxValidityDays, account.MaxValidityDays) ?? (UInt32) MaxTicketValidity.TotalDays,
+                                            Lower(profile.MaxOpenTickets,  account.MaxOpenTickets));
+
+            return offline.MaxKWh is null && offline.MaxMinutes is null
+                       ? null
+                       : offline;
+
+        }
+
+        private static T? Lower<T>(T? A, T? B) where T : struct, IComparable<T>
+
+            => A is null ? B
+             : B is null ? A
+             : A.Value.CompareTo(B.Value) <= 0 ? A : B;
+
+        #endregion
+
+        #region OfflineTicketsJSON(Owner)
+
+        /// <summary>
+        /// The offline profile as an app reads it in GET /api/v1/tickets:
+        /// the limits a ticket names, how many days it is good for from the
+        /// start of the day (UTC) and how many an app holds - or null.
+        /// </summary>
+        public JObject? OfflineTicketsJSON(String Owner)
+        {
+
+            if (OfflineTicketsOf(Owner) is not TicketLimits offline)
+                return null;
+
+            var json = new JObject(
+                           new JProperty("limits",        new TicketLimits(offline.MaxKW, offline.MaxKWh, offline.MaxMinutes).ToJSON()),
+                           new JProperty("validityDays",  offline.MaxValidityDays),
+                           new JProperty("notBefore",     "startOfDayUTC")
+                       );
+
+            if (offline.MaxOpenTickets is UInt32 count)
+                json.Add("count", count);
+
+            return json;
+
         }
 
         #endregion

@@ -698,6 +698,23 @@ paper [Charging Tickets](https://github.com/OpenChargingTechnology/Whitepapers/t
 section 10, says the rest - what a station checks, and how a ticket reaches
 it over NFC or BLE.
 
+The tickets an app keeps for a station offline are all of one kind, the
+**offline profile**, which `GET /api/v1/tickets` names as `"offline"`:
+`{"limits", "validityDays", "count", "notBefore": "startOfDayUTC"}` - or
+`null`, where no limit of energy or time applies, as a station offline
+starts on no ticket without one. A ticket may begin at the start of the day
+in UTC, so that its `nbf` does not tell the second it was asked for. The
+profile is the configuration's, each value no higher than the account's own
+limits; where it says nothing, the ticket limits:
+
+```json
+{
+  "contracts": {
+    "offlineTickets": { "maxKWh": 20, "maxValidityDays": 7, "maxOpenTickets": 3 }
+  }
+}
+```
+
 The holder of a ticket **starts and stops** a charge with it through this
 EMSP:
 

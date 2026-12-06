@@ -261,6 +261,104 @@ namespace cloud.charging.open.EMSP.Tests
 
         #endregion
 
+        #region ATicketMayBeginAtTheStartOfTheDay()
+
+        /// <summary>
+        /// A ticket that begins at the start of the day, in UTC, as an app
+        /// asks for one of the offline profile: signed, though that is more
+        /// than five minutes ago - the second it was asked is not in it.
+        /// </summary>
+        [Test]
+        public async Task ATicketMayBeginAtTheStartOfTheDay()
+        {
+
+            using var alice       = await SignedUp("alice");
+            var (account, id, _)  = await TicketCompositeTests.CompositeAccountKey(alice);
+
+            var startOfDay        = new DateTimeOffset(DateTimeOffset.UtcNow.UtcDateTime.Date, TimeSpan.Zero);
+            var ticketKey         = CompositeMLDsaPrivateKeyParameters.Generate(composite, new SecureRandom());
+            var ticket            = TicketCompositeTests.Ticket(ticketKey) with { NotBefore = startOfDay, NotAfter = startOfDay.AddDays(1) };
+            var request           = TicketCompositeTests.Request(ticket, ticketKey, account, Convert.FromHexString(id));
+
+            var answer            = await alice.PostAsync("/api/v1/tickets", JSONBody(new JProperty("request", Convert.ToBase64String(request))));
+
+            Assert.Multiple(async () => {
+                Assert.That(answer.StatusCode,                         Is.EqualTo(HttpStatusCode.Created), await answer.Content.ReadAsStringAsync());
+                Assert.That(EMSP.IssuedTickets.All.Single().NotBefore, Is.EqualTo(startOfDay));
+                Assert.That(EMSP.EarliestTicketStart(startOfDay.AddMinutes(2)), Is.EqualTo(startOfDay.AddMinutes(-3)), "just after midnight, five minutes back");
+            });
+
+        }
+
+        #endregion
+
+        #region TheOfflineProfileIsTheSameForEveryApp()
+
+        /// <summary>
+        /// The offline profile an app reads with its tickets: none while no
+        /// limit of energy or time applies - a station offline starts on no
+        /// ticket without one - and, once the account has limits, those, the
+        /// longest a ticket is good for and how many an app holds, beginning
+        /// at the start of the day.
+        /// </summary>
+        [Test]
+        public async Task TheOfflineProfileIsTheSameForEveryApp()
+        {
+
+            using var root    = await SignedIn();
+            using var alice   = await SignedUp("alice");
+
+            var before        = await GetJSON(alice, "/api/v1/tickets");
+
+            var limits        = await root.PostAsync("/api/v1/drivers/alice/limits", JSONBody(new JProperty("maxKWh", 30), new JProperty("maxOpenTickets", 5)));
+            Assert.That(limits.StatusCode, Is.EqualTo(HttpStatusCode.OK), await limits.Content.ReadAsStringAsync());
+
+            var after         = await GetJSON(alice, "/api/v1/tickets");
+            var offline       = after["offline"] as JObject;
+
+            Assert.Multiple(() => {
+                Assert.That(before["offline"]?.Type,                              Is.EqualTo(JTokenType.Null), before.ToString());
+                Assert.That(offline,                                              Is.Not.Null,                 after.ToString());
+                Assert.That(offline!["limits"]?.Value<Decimal>("maxKWh"),         Is.EqualTo(30m));
+                Assert.That(offline["limits"]?["maxMinutes"],                     Is.Null);
+                Assert.That(offline.Value<Int32>("validityDays"),                 Is.EqualTo(30));
+                Assert.That(offline.Value<Int32>("count"),                        Is.EqualTo(5));
+                Assert.That(offline.Value<String>("notBefore"),                   Is.EqualTo("startOfDayUTC"));
+            });
+
+        }
+
+        #endregion
+
+        #region TheOfflineProfileIsRead(JSON) / IsRefused(JSON)
+
+        [Test]
+        public void TheOfflineProfileIsRead()
+        {
+
+            var json = """{ "offlineTickets": { "maxKWh": 20, "maxMinutes": 240, "maxValidityDays": 7, "maxOpenTickets": 3 } }""";
+
+            Assert.That(ContractsConfiguration.TryParse(JObject.Parse(json), out var configuration, out var error), Is.True, error);
+
+            Assert.Multiple(() => {
+                Assert.That(configuration!.OfflineTickets,                                                   Is.EqualTo(new Drivers.TicketLimits(null, 20m, 240, 7, 3)));
+                Assert.That(ContractsConfiguration.TryParse(configuration.ToJSON(), out var again, out _),    Is.True);
+                Assert.That(again!.OfflineTickets,                                                           Is.EqualTo(configuration.OfflineTickets));
+            });
+
+        }
+
+        [TestCase("""{ "offlineTickets": { "maxValidityDays": 7 } }""")]
+        [TestCase("""{ "offlineTickets": { "maxKWh": -1 } }""")]
+        [TestCase("""{ "offlineTickets": 20 }""")]
+        public void TheOfflineProfileIsRefused(String JSON)
+        {
+            Assert.That(ContractsConfiguration.TryParse(JObject.Parse(JSON), out _, out var error), Is.False, JSON);
+            Assert.That(error, Does.Contain("offlineTickets"));
+        }
+
+        #endregion
+
         #region TheStatusHoursAreRead(JSON, Hours) / AreRefused(JSON)
 
         [TestCase("""{ "ticketStatusHours": 1 }""",    1u)]
