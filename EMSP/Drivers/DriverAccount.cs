@@ -253,7 +253,7 @@ namespace cloud.charging.open.EMSP.Drivers
                                        String?                Reason        = null,
                                        IReadOnlyList<String>? BlockedCards  = null,
                                        TicketLimits?          Limits        = null,
-                                       Tickets.TicketConditions? Conditions = null)
+                                       TicketConditions? Conditions = null)
     {
 
         #region (static) StateText(State)
@@ -334,10 +334,10 @@ namespace cloud.charging.open.EMSP.Drivers
                 !TicketLimits.TryParse(limitsJSON, $"accounts.{id}.limits", UInt32.MaxValue, out limits, out Error))
                 return false;
 
-            Tickets.TicketConditions? conditions = null;
+            TicketConditions? conditions = null;
 
             if (JSON["conditions"] is JObject conditionsJSON &&
-                !Tickets.TicketConditions.TryParse(conditionsJSON, $"accounts.{id}.conditions", out conditions, out Error))
+                !TicketConditions.TryParse(conditionsJSON, $"accounts.{id}.conditions", out conditions, out Error))
                 return false;
 
             Account = new DriverAccount(

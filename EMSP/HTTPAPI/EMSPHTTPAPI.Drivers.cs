@@ -370,7 +370,7 @@ namespace cloud.charging.open.EMSP
             if (!TryParseJSONObject(Request, out var json, out var errorResponse))
                 return errorResponse;
 
-            if (!Tickets.TicketConditions.TryParse(json, "conditions", out var conditions, out var error))
+            if (!TicketConditions.TryParse(json, "conditions", out var conditions, out var error))
                 return ErrorJSON(Request, HTTPStatusCode.BadRequest, error);
 
             return DriversAnswer(Request, await EMSP.SetDriverConditionsAsync(DriverIdOf(Request), user, conditions));

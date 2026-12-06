@@ -373,7 +373,7 @@ namespace cloud.charging.open.EMSP.Tests
             Assert.That(COSESign.TryParse(countersigned, out var message, out error), Is.True, error);
 
             Assert.Multiple(() => {
-                Assert.That(request.IsSignedBy(cosePublic),                                                                                       Is.True,  "not by the ticket key");
+                Assert.That(request!.IsSignedBy(cosePublic),                                                                                      Is.True,  "not by the ticket key");
                 Assert.That(request.IsSignedBy(coseOther),                                                                                        Is.False, "by another key");
                 Assert.That(message!.Signatures,                                                                                                  Has.Count.EqualTo(2));
                 Assert.That(message.Signatures[1].ProtectedHeader.Algorithm,                                                                      Is.EqualTo(COSEAlgorithm.MLDsa44Ed25519));

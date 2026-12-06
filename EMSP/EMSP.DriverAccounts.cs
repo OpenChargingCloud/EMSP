@@ -81,8 +81,8 @@ namespace cloud.charging.open.EMSP
         /// Where every charging ticket has to say it may be used, where a
         /// driver has no conditions of their own: the configuration's.
         /// </summary>
-        public Tickets.TicketConditions DefaultTicketConditions
-            => contractSettings.TicketConditions ?? new Tickets.TicketConditions();
+        public TicketConditions DefaultTicketConditions
+            => contractSettings.TicketConditions ?? new TicketConditions();
 
         /// <summary>
         /// Whether a request for a ticket of version 1, without conditions,
@@ -186,7 +186,7 @@ namespace cloud.charging.open.EMSP
         /// used: its own conditions, and where it has none of one, this
         /// EMSP's.
         /// </summary>
-        public Tickets.TicketConditions TicketConditionsOf(String Owner)
+        public TicketConditions TicketConditionsOf(String Owner)
 
             => DriverAccounts.TryGet(Owner, out var account) && account.Conditions is not null
                    ? account.Conditions.Over(DefaultTicketConditions)
@@ -526,7 +526,7 @@ namespace cloud.charging.open.EMSP
         /// </summary>
         public Task<OCPIOperationResult> SetDriverConditionsAsync(String                     Id,
                                                                   IUser                      By,
-                                                                  Tickets.TicketConditions?  Conditions)
+                                                                  TicketConditions?  Conditions)
         {
 
             if (!User_Id.TryParse(Id, out var userId) || !ExtAPI.TryGetUser(userId, out var user) || !IsDriver(user))

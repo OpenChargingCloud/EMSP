@@ -56,7 +56,7 @@ namespace cloud.charging.open.EMSP.Configuration
                                                 UInt32?                ValidityDays    = null,
                                                 Boolean?                   ApproveDrivers    = null,
                                                 Drivers.TicketLimits?      TicketLimits      = null,
-                                                Tickets.TicketConditions?  TicketConditions  = null,
+                                                TicketConditions?  TicketConditions  = null,
                                                 Boolean?                   AcceptTicketsV1   = null,
                                                 IReadOnlyList<org.GraphDefined.Vanaheimr.Illias.COSEAlgorithm>?  SignatureAlgorithms  = null,
                                                 UInt32?                    TicketStatusHours = null,
@@ -113,7 +113,7 @@ namespace cloud.charging.open.EMSP.Configuration
         /// where the file lists it, for the keys made before.
         /// </summary>
         public static IReadOnlyList<org.GraphDefined.Vanaheimr.Illias.COSEAlgorithm>  DefaultSignatureAlgorithms
-            => Tickets.TicketAlgorithms.Default;
+            => TicketAlgorithms.Default;
 
         /// <summary>
         /// How long a signed status list of the tickets is believed, where
@@ -167,9 +167,9 @@ namespace cloud.charging.open.EMSP.Configuration
                 foreach (var algorithmName in algorithmNames)
                 {
 
-                    if (!Tickets.TicketAlgorithms.TryParse(algorithmName, out var algorithm))
+                    if (!TicketAlgorithms.TryParse(algorithmName, out var algorithm))
                     {
-                        Error = $"'{SectionName}.signatureAlgorithms' knows {Tickets.TicketAlgorithms.Names(Tickets.TicketAlgorithms.Known)}, and not '{algorithmName}'.";
+                        Error = $"'{SectionName}.signatureAlgorithms' knows {TicketAlgorithms.Names(TicketAlgorithms.Known)}, and not '{algorithmName}'.";
                         return false;
                     }
 
@@ -224,7 +224,7 @@ namespace cloud.charging.open.EMSP.Configuration
 
             }
 
-            Tickets.TicketConditions? ticketConditions = null;
+            TicketConditions? ticketConditions = null;
 
             if (JSON["ticketConditions"] is JToken conditionsToken && conditionsToken.Type != JTokenType.Null)
             {
@@ -235,7 +235,7 @@ namespace cloud.charging.open.EMSP.Configuration
                     return false;
                 }
 
-                if (!Tickets.TicketConditions.TryParse(conditionsJSON, $"{SectionName}.ticketConditions", out ticketConditions, out Error))
+                if (!TicketConditions.TryParse(conditionsJSON, $"{SectionName}.ticketConditions", out ticketConditions, out Error))
                     return false;
 
             }

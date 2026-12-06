@@ -25,6 +25,12 @@
     <ProjectReference Include="..\..\WWCP_OCPI\WWCP_OCPIv2.3.0\WWCP_OCPIv2.3.0.csproj" />
   </ItemGroup>
 
+  <!-- The charging tickets as WWCP_CoreData holds them, read by the
+       stations as by this EMSP. -->
+  <ItemGroup>
+    <Using Include="cloud.charging.open.protocols.WWCP.ChargingTickets" />
+  </ItemGroup>
+
   <!--
     The web interface
     =================
