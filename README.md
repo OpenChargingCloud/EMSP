@@ -665,7 +665,38 @@ without a password - in the browser, and in an app:
   a session of the HTTPExt API.
 
 Ten challenges and answers a minute from one address at the most. Taking the
-certificate back ends every session its key opened; the password's stay.
+certificate back ends every session its key opened; the password's stay. It
+also takes back the tickets the key asked for that are not over: they were
+made on the same phone.
+
+**For a station offline.** A station that decides on a ticket by itself, not
+asking this EMSP, needs to hold beforehand what this EMSP would tell it. Both
+are given to anybody:
+
+- `GET /api/v1/tickets/issuers`: `{"emsp", "statusLifetime", "issuers"}`,
+  each issuer with its `algorithm`, the `kid` its signatures name, whether
+  it `signs` now, and its certificate as `pem`.
+- `GET /api/v1/tickets/status`: the **status list** of the tickets, as
+  `application/cose` - a COSE_Sign of `application/ticket-status+cbor`,
+  signed by the ticket issuer, over `{"typ": "TicketStatus", "v": 1, "emsp",
+  "iat", "exp", "revoked": [the 16-byte ids of the tickets taken back that
+  are not over, sorted]}`. It is signed anew when a ticket is taken back and
+  when half its time is over, and believed for a day - or as many hours as
+  the configuration says:
+
+```json
+{
+  "contracts": {
+    "ticketStatusHours": 24
+  }
+}
+```
+
+From 1 to 168 hours: a station offline starts no charge by itself on a list
+that is over, so a ticket taken back charges there no longer than that. The
+paper [Charging Tickets](https://github.com/OpenChargingTechnology/Whitepapers/tree/master/ChargingTickets),
+section 10, says the rest - what a station checks, and how a ticket reaches
+it over NFC or BLE.
 
 The holder of a ticket **starts and stops** a charge with it through this
 EMSP:

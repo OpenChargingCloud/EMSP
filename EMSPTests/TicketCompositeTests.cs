@@ -512,10 +512,10 @@ namespace cloud.charging.open.EMSP.Tests
 
         #endregion
 
-        #region (private static) Ticket(Key) / Request(Ticket, TicketKey, AccountKey, AccountKeyId)
+        #region (internal static) Ticket(Key) / Request(Ticket, TicketKey, AccountKey, AccountKeyId)
 
         /// <summary>A ticket of version 3 for this EMSP from now for a day, with a fresh id and a composite key.</summary>
-        private static ChargingTicket Ticket(CompositeMLDsaPrivateKeyParameters Key)
+        internal static ChargingTicket Ticket(CompositeMLDsaPrivateKeyParameters Key)
         {
 
             var now = DateTimeOffset.UtcNow;
@@ -534,7 +534,7 @@ namespace cloud.charging.open.EMSP.Tests
         /// A ticket request as a driver's browser makes one: the ticket signed
         /// with the composite ticket key and with a composite account key.
         /// </summary>
-        private static Byte[] Request(ChargingTicket                      Ticket,
+        internal static Byte[] Request(ChargingTicket                      Ticket,
                                       CompositeMLDsaPrivateKeyParameters  TicketKey,
                                       CompositeMLDsaPrivateKeyParameters  AccountKey,
                                       Byte[]                              AccountKeyId,
@@ -584,9 +584,9 @@ namespace cloud.charging.open.EMSP.Tests
 
         #endregion
 
-        #region (private static) Certificate(PEM)
+        #region (internal static) Certificate(PEM)
 
-        private static Org.BouncyCastle.X509.X509Certificate Certificate(String PEM)
+        internal static Org.BouncyCastle.X509.X509Certificate Certificate(String PEM)
             => new X509CertificateParser().ReadCertificate(SigningKey.FromPEM(PEM, "CERTIFICATE"));
 
         #endregion

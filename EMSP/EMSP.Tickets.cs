@@ -346,32 +346,42 @@ namespace cloud.charging.open.EMSP
 
         /// <summary>
         /// An account certificate taken back: no ticket is signed on its word
-        /// from now on. The tickets signed before stay what they are.
+        /// from now on, nobody signs in with its key, and the tickets it asked
+        /// for that are not over are taken back with it - they were made on
+        /// the same phone, and a phone lost with its account key is lost with
+        /// their keys, which a station offline believes by themselves.
         /// </summary>
-        public Task<OCPIOperationResult> RevokeAccountCertificateAsync(String  Id,
-                                                                       IUser   By)
+        public async Task<OCPIOperationResult> RevokeAccountCertificateAsync(String  Id,
+                                                                             IUser   By)
         {
 
-            if (!AccountCertificates.TryRevoke(Id, By.Id.ToString(), TimeProvider.GetUtcNow(), out var revoked, out var error, out var notSaved))
+            var now = TimeProvider.GetUtcNow();
+
+            if (!AccountCertificates.TryRevoke(Id, By.Id.ToString(), now, out var revoked, out var error, out var notSaved))
             {
 
                 if (notSaved)
                     Log.Error($"'{By.Id}' took the account certificate {Id} back, and that could not be written down, so it is still good: {error}", "tickets", "pki");
 
-                return Task.FromResult(
-                           notSaved
-                               ? OCPIOperationResult.Failed($"The account certificate {Id} was not taken back and is still good: this EMSP could not write that down.", NotSaved: true)
-                               : OCPIOperationResult.Failed(error)
-                       );
+                return notSaved
+                           ? OCPIOperationResult.Failed($"The account certificate {Id} was not taken back and is still good: this EMSP could not write that down.", NotSaved: true)
+                           : OCPIOperationResult.Failed(error);
 
             }
 
             // The sign-ins made with its key end with it.
-            var ended = EndKeyLoginSessions(revoked.Id);
+            var ended    = EndKeyLoginSessions(revoked.Id);
 
-            Log.Notice($"'{By.Id}' took the account certificate {revoked.Id} of '{revoked.Owner}' back{(ended > 0 ? $"; {ended} session(s) signed in with its key ended" : "")}.", "tickets", "pki");
+            // And the tickets it asked for.
+            var tickets  = 0;
 
-            return Task.FromResult(OCPIOperationResult.Ok($"The account certificate was taken back; no ticket is signed on its word any more, and nobody signs in with its key."));
+            foreach (var ticket in IssuedTickets.All.Where(ticket => String.Equals(ticket.AccountCertificate, revoked.Id, StringComparison.OrdinalIgnoreCase) && ticket.IsOpen(now)))
+                if ((await RevokeTicketAsync(ticket.Id, By)).Success)
+                    tickets++;
+
+            Log.Notice($"'{By.Id}' took the account certificate {revoked.Id} of '{revoked.Owner}' back{(ended > 0 ? $"; {ended} session(s) signed in with its key ended" : "")}{(tickets > 0 ? $"; {tickets} ticket(s) it asked for taken back" : "")}.", "tickets", "pki");
+
+            return OCPIOperationResult.Ok($"The account certificate was taken back; no ticket is signed on its word any more, nobody signs in with its key{(tickets > 0 ? $", and the {tickets} ticket(s) it asked for are taken back" : "")}.");
 
         }
 
@@ -639,6 +649,9 @@ namespace cloud.charging.open.EMSP
                            : OCPIOperationResult.Failed(error);
 
             }
+
+            // A station offline learns it from the next status list.
+            TicketStatusChanged();
 
             var ended = 0;
 

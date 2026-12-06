@@ -61,6 +61,8 @@ namespace cloud.charging.open.EMSP
             AddHandler(HTTPPath.Root + "v1/tickets",                    PostTicket,         HTTPMethod.POST);
             AddHandler(HTTPPath.Root + "v1/tickets/issuer.pem",         GetTicketIssuer,    HTTPMethod.GET);
             AddHandler(HTTPPath.Root + "v1/tickets/revoked",            GetRevokedTickets,  HTTPMethod.GET);
+            AddHandler(HTTPPath.Root + "v1/tickets/status",             GetTicketStatus,    HTTPMethod.GET);
+            AddHandler(HTTPPath.Root + "v1/tickets/issuers",            GetTicketIssuers,   HTTPMethod.GET);
             AddHandler(HTTPPath.Root + "v1/tickets/{id}",               GetTicket,          HTTPMethod.GET);
             AddHandler(HTTPPath.Root + "v1/tickets/{id}/start",         PostTicketStart,    HTTPMethod.POST);
             AddHandler(HTTPPath.Root + "v1/tickets/{id}/stop",          PostTicketStop,     HTTPMethod.POST);
@@ -475,6 +477,44 @@ namespace cloud.charging.open.EMSP
             return Task.FromResult(JSONResponse(Request, HTTPStatusCode.OK, EMSP.RevokedTicketsJSON()));
 
         }
+
+        #endregion
+
+        #region (private) GetTicketStatus(Request) / GetTicketIssuers(Request)
+
+        /// <summary>
+        /// GET /api/v1/tickets/status: the status list of the tickets, signed
+        /// by the ticket issuer - a COSE_Sign of
+        /// "application/ticket-status+cbor", as application/cose - asked for
+        /// by anybody: it is signed, and whoever passes it on to a station
+        /// passes it on unchanged. It may be kept until it says it is over.
+        /// </summary>
+        private Task<HTTPResponse> GetTicketStatus(HTTPRequest Request)
+        {
+
+            var signed = EMSP.SignedTicketStatus(out _);
+
+            return Task.FromResult(
+                       new HTTPResponse.Builder(Request) {
+                           HTTPStatusCode  = HTTPStatusCode.OK,
+                           ContentType     = HTTPContentType.TryParse("application/cose", out var cose) ? cose : HTTPContentType.Application.OCTETSTREAM,
+                           Content         = signed,
+                           CacheControl    = "no-cache"
+                       }.WithCommonSecurityHeaders().AsImmutable
+                   );
+
+        }
+
+        /// <summary>
+        /// GET /api/v1/tickets/issuers: the ticket issuers a station believes
+        /// this EMSP's tickets and status lists by, with their certificates -
+        /// asked for by anybody: they are public keys. Whether they are this
+        /// EMSP's, a charge point operator learns where it learns of this
+        /// EMSP, not from here alone.
+        /// </summary>
+        private Task<HTTPResponse> GetTicketIssuers(HTTPRequest Request)
+
+            => Task.FromResult(JSONResponse(Request, HTTPStatusCode.OK, EMSP.TicketIssuersJSON()));
 
         #endregion
 

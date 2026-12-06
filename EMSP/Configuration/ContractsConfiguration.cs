@@ -50,13 +50,15 @@ namespace cloud.charging.open.EMSP.Configuration
     /// <param name="TicketConditions">Where every charging ticket has to say it may be used, where a driver has no conditions of their own.</param>
     /// <param name="AcceptTicketsV1">Whether a request for a ticket of version 1, without conditions, is still signed - for the time the apps take to write version 2.</param>
     /// <param name="SignatureAlgorithms">The algorithms an account key and a ticket key may be of, the first what this EMSP makes its own keys of: ML-DSA-44-Ed25519 alone, unless the file says otherwise.</param>
+    /// <param name="TicketStatusHours">How many hours a signed status list of the tickets - the tickets taken back, for a station that decides by itself - may be believed.</param>
     public sealed record ContractsConfiguration(Boolean?               SelfSignUp      = null,
                                                 UInt32?                ValidityDays    = null,
                                                 Boolean?                   ApproveDrivers    = null,
                                                 Drivers.TicketLimits?      TicketLimits      = null,
                                                 Tickets.TicketConditions?  TicketConditions  = null,
                                                 Boolean?                   AcceptTicketsV1   = null,
-                                                IReadOnlyList<org.GraphDefined.Vanaheimr.Illias.COSEAlgorithm>?  SignatureAlgorithms  = null)
+                                                IReadOnlyList<org.GraphDefined.Vanaheimr.Illias.COSEAlgorithm>?  SignatureAlgorithms  = null,
+                                                UInt32?                    TicketStatusHours = null)
     {
 
         #region Data
@@ -111,6 +113,21 @@ namespace cloud.charging.open.EMSP.Configuration
         public static IReadOnlyList<org.GraphDefined.Vanaheimr.Illias.COSEAlgorithm>  DefaultSignatureAlgorithms
             => Tickets.TicketAlgorithms.Default;
 
+        /// <summary>
+        /// How long a signed status list of the tickets is believed, where
+        /// the file says nothing: a day. A station offline starts on a ticket
+        /// of this EMSP by itself for that long after the list it holds was
+        /// signed, and not longer - the longer, the longer a ticket taken
+        /// back may still charge there.
+        /// </summary>
+        public const UInt32   DefaultTicketStatusHours = 24;
+
+        /// <summary>An hour is the least: a station has to get the list in that time.</summary>
+        public const UInt32   MinTicketStatusHours     = 1;
+
+        /// <summary>A week is the most: a ticket taken back charges no longer than that.</summary>
+        public const UInt32   MaxTicketStatusHours     = 168;
+
         #endregion
 
 
@@ -132,6 +149,7 @@ namespace cloud.charging.open.EMSP.Configuration
                 !ConfigurationReader.TryReadUInt32 (JSON, "validityDays",   SectionName, MinValidityDays, MaxValidityDays, out var validityDays,   out Error) ||
                 !ConfigurationReader.TryReadBoolean(JSON, "approveDrivers", SectionName,                                   out var approveDrivers, out Error) ||
                 !ConfigurationReader.TryReadBoolean(JSON, "acceptTicketsV1", SectionName,                                  out var ticketsV1,      out Error) ||
+                !ConfigurationReader.TryReadUInt32 (JSON, "ticketStatusHours", SectionName, MinTicketStatusHours, MaxTicketStatusHours, out var statusHours, out Error) ||
                 !ConfigurationReader.TryReadStrings(JSON, "signatureAlgorithms", SectionName, 8, 64,                       out var algorithmNames, out Error))
             {
                 return false;
@@ -198,7 +216,7 @@ namespace cloud.charging.open.EMSP.Configuration
 
             }
 
-            Configuration = new ContractsConfiguration(selfSignUp, validityDays, approveDrivers, ticketLimits, ticketConditions, ticketsV1, signatureAlgorithms);
+            Configuration = new ContractsConfiguration(selfSignUp, validityDays, approveDrivers, ticketLimits, ticketConditions, ticketsV1, signatureAlgorithms, statusHours);
             return true;
 
         }
@@ -222,6 +240,7 @@ namespace cloud.charging.open.EMSP.Configuration
             if (TicketConditions is not null) json.Add("ticketConditions", TicketConditions.ToJSON());
             if (AcceptTicketsV1.HasValue) json.Add("acceptTicketsV1", AcceptTicketsV1.Value);
             if (SignatureAlgorithms is not null) json.Add("signatureAlgorithms", new JArray(SignatureAlgorithms.Select(algorithm => algorithm.Name)));
+            if (TicketStatusHours.HasValue) json.Add("ticketStatusHours", TicketStatusHours.Value);
 
             return json;
 
