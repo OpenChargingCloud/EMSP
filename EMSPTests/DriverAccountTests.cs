@@ -68,7 +68,7 @@ namespace cloud.charging.open.EMSP.Tests
                                                                                        new JProperty("maxOpenTickets",  1)
                                                                                    ))
                                               );
-                return configuration;
+                return TestEMSPs.AcceptingES256(configuration);
             }
         }
 

@@ -49,6 +49,17 @@ namespace cloud.charging.open.EMSP.Tests
     public class TicketTests : AEMSPTests
     {
 
+        #region Configuration
+
+        /// <summary>
+        /// ES256 alone: these tests make their keys on P-256 with .NET; the
+        /// composite keys have tests of their own.
+        /// </summary>
+        protected override JObject Configuration
+            => TestEMSPs.AcceptingES256(TestEMSPs.Offline);
+
+        #endregion
+
         #region AnAccountCertificateIsGoodForTwoYearsFromAMinuteAgo()
 
         [Test]
@@ -164,10 +175,10 @@ namespace cloud.charging.open.EMSP.Tests
                 Assert.That(message.Payload,                                                            Is.EqualTo(ticket.Encode()), "the payload was changed");
                 Assert.That(message.Signatures,                                                         Has.Count.EqualTo(2));
                 Assert.That(ChargingTicket.KeyIdOf(message.Signatures[0]),                              Is.EqualTo(ChargingTicket.TicketKeyId));
-                Assert.That(ChargingTicket.Verifies(Public(ticketKey), message, message.Signatures[0]), Is.True, "the ticket's own signature is gone");
+                Assert.That(ChargingTicket.Verifies(Public(ticketKey), message, message.Signatures[0], COSEAlgorithm.ES256), Is.True, "the ticket's own signature is gone");
                 Assert.That(ChargingTicket.KeyIdOf(message.Signatures[1]),                              Is.EqualTo(SHA256.HashData(issuer.RawData)));
-                Assert.That(ChargingTicket.Verifies(Public(issuerKey), message, message.Signatures[1]), Is.True, "not signed by the ticket issuer");
-                Assert.That(message.Signatures.Any(signature => ChargingTicket.Verifies(Public(account), message, signature)), Is.False, "the account's signature is still in it");
+                Assert.That(ChargingTicket.Verifies(Public(issuerKey), message, message.Signatures[1], COSEAlgorithm.ES256), Is.True, "not signed by the ticket issuer");
+                Assert.That(message.Signatures.Any(signature => ChargingTicket.Verifies(Public(account), message, signature, COSEAlgorithm.ES256)), Is.False, "the account's signature is still in it");
                 Assert.That(message.Signatures.Any(signature => ChargingTicket.KeyIdOf(signature)!.SequenceEqual(Convert.FromHexString(id))), Is.False, "the account's key is still named in it");
 
                 Assert.That(decoded!.MaxKW,                                                             Is.EqualTo(22m));
@@ -381,8 +392,8 @@ namespace cloud.charging.open.EMSP.Tests
                 Assert.That(ticket.MaxKWh,                                                               Is.Null);
                 Assert.That(ticket.NotAfter - ticket.NotBefore,                                          Is.EqualTo(TimeSpan.FromDays(1)));
                 Assert.That(ChargingTicket.KeyIdOf(message.Signatures[0]),                               Is.EqualTo(ChargingTicket.TicketKeyId));
-                Assert.That(ChargingTicket.Verifies(ticketKey,  message, message.Signatures[0]),         Is.True, "the ticket key's signature");
-                Assert.That(ChargingTicket.Verifies(Public(accountKey), message, message.Signatures[1]), Is.True, "the account key's signature");
+                Assert.That(ChargingTicket.Verifies(ticketKey,  message, message.Signatures[0], COSEAlgorithm.ES256),         Is.True, "the ticket key's signature");
+                Assert.That(ChargingTicket.Verifies(Public(accountKey), message, message.Signatures[1], COSEAlgorithm.ES256), Is.True, "the account key's signature");
                 Assert.That(ticket.Encode(),                                                             Is.EqualTo(message.Payload), "written otherwise here");
             });
 
@@ -400,8 +411,8 @@ namespace cloud.charging.open.EMSP.Tests
             var subject    = new X500DistinguishedName("CN=Test Issuer");
             var now        = DateTimeOffset.UtcNow;
 
-            using var first  = SigningKey.OpenOrCreate(directory, "issuer", subject, false, TimeSpan.FromDays(10), now);
-            using var again  = SigningKey.OpenOrCreate(directory, "issuer", subject, false, TimeSpan.FromDays(10), now);
+            using var first  = SigningKey.OpenOrCreate(directory, "issuer", COSEAlgorithm.ES256, subject, false, TimeSpan.FromDays(10), now);
+            using var again  = SigningKey.OpenOrCreate(directory, "issuer", COSEAlgorithm.ES256, subject, false, TimeSpan.FromDays(10), now);
 
             File.Delete(Path.Combine(directory, "issuer.cert.pem"));
 
@@ -409,7 +420,7 @@ namespace cloud.charging.open.EMSP.Tests
                 Assert.That(first.WasCreated,   Is.True);
                 Assert.That(again.WasCreated,   Is.False);
                 Assert.That(again.Fingerprint,  Is.EqualTo(first.Fingerprint));
-                Assert.That(() => SigningKey.OpenOrCreate(directory, "issuer", subject, false, TimeSpan.FromDays(10), now),
+                Assert.That(() => SigningKey.OpenOrCreate(directory, "issuer", COSEAlgorithm.ES256, subject, false, TimeSpan.FromDays(10), now),
                             Throws.InvalidOperationException, "a key without its certificate was made anew");
             });
 
@@ -532,11 +543,11 @@ namespace cloud.charging.open.EMSP.Tests
 
             var request  = COSESign.Sign(Ticket.Encode(),
                                          Private(TicketKey),
-                                         ChargingTicket.SignatureHeader(ChargingTicket.TicketKeyId),
+                                         ChargingTicket.SignatureHeader(COSEAlgorithm.ES256, ChargingTicket.TicketKeyId),
                                          BodyProtectedHeader: ChargingTicket.BodyHeader);
 
             if (AccountKey is not null && AccountKeyId is not null)
-                request  = request.AddSignature(Private(AccountKey), ChargingTicket.SignatureHeader(AccountKeyId));
+                request  = request.AddSignature(Private(AccountKey), ChargingTicket.SignatureHeader(COSEAlgorithm.ES256, AccountKeyId));
 
             return request.ToByteArray();
 

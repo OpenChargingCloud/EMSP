@@ -56,7 +56,7 @@ namespace cloud.charging.open.EMSP.Tests
                                                                                          new JProperty("countries", new JArray("DE", "AT"))
                                                                                      ))
                                               );
-                return configuration;
+                return TestEMSPs.AcceptingES256(configuration);
             }
         }
 

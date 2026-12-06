@@ -236,8 +236,8 @@ namespace cloud.charging.open.EMSP
             if (bytes.Length == 0)
                 return ErrorJSON(Request, HTTPStatusCode.BadRequest, "A ticket request is required: the COSE_Sign of the ticket.");
 
-            if (bytes.Length > 4096)
-                return ErrorJSON(Request, HTTPStatusCode.BadRequest, "A ticket request is a few hundred bytes, and this is more than four thousand.");
+            if (bytes.Length > MaxTicketMessageSize)
+                return ErrorJSON(Request, HTTPStatusCode.BadRequest, $"A ticket request is a few thousand bytes, and this is more than {MaxTicketMessageSize}.");
 
             var result = await EMSP.IssueTicketAsync(user, bytes);
 
@@ -340,8 +340,16 @@ namespace cloud.charging.open.EMSP
             => Request.ParsedURLParameters.Length > 0 ? Request.ParsedURLParameters[0] : "";
 
         /// <summary>
+        /// The most bytes a ticket, a ticket request, a start or a stop
+        /// request may have: 16 KiB. Of keys on P-256 they are a few hundred
+        /// bytes; of the composite of ML-DSA-44 and Ed25519 a ticket is some
+        /// 6.5 KB - its key 1344 bytes, each of its two signatures 2484.
+        /// </summary>
+        public const Int32 MaxTicketMessageSize = 16_384;
+
+        /// <summary>
         /// The parts of a start or a stop body, each in Base64 and a few
-        /// hundred bytes - a ticket, a start, a request.
+        /// thousand bytes at the most - a ticket, a start, a request.
         /// </summary>
         private Boolean TryReadTicketBody(HTTPRequest                               Request,
                                           String[]                                  Names,
@@ -366,9 +374,9 @@ namespace cloud.charging.open.EMSP
                     Parts[i] = [];
                 }
 
-                if (Parts[i].Length == 0 || Parts[i].Length > 4096)
+                if (Parts[i].Length == 0 || Parts[i].Length > MaxTicketMessageSize)
                 {
-                    ErrorResponse = ErrorJSON(Request, HTTPStatusCode.BadRequest, $"A '{Names[i]}' is required: its COSE_Sign in Base64, of a few hundred bytes - in {{{String.Join(", ", Names.Select(name => $"\"{name}\""))}}}.");
+                    ErrorResponse = ErrorJSON(Request, HTTPStatusCode.BadRequest, $"A '{Names[i]}' is required: its COSE_Sign in Base64, of {MaxTicketMessageSize} bytes at the most - in {{{String.Join(", ", Names.Select(name => $"\"{name}\""))}}}.");
                     return false;
                 }
 

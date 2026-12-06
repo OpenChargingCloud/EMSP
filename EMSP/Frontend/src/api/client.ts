@@ -453,6 +453,8 @@ export interface Charging {
 /** One of this EMSP's own keys, as its certificate says: the account CA, or the ticket issuer. */
 export interface OwnKey {
     subject:      string;
+    /** The algorithm it signs with: "ML-DSA-44-Ed25519" or "ES256". */
+    algorithm?:   string;
     fingerprint:  string;
     notAfter:     string;
     pem:          string;
@@ -480,6 +482,8 @@ export interface AccountCertificate {
 export interface AccountKeys {
     everyone:      boolean;
     validityDays:  number;
+    /** The algorithms an account key may be of, the first the one preferred: "ML-DSA-44-Ed25519", "ES256". */
+    algorithms?:   string[];
     ca:            OwnKey;
     certificates:  AccountCertificate[];
 }
@@ -519,6 +523,8 @@ export interface Tickets {
     /** Who this EMSP is in a ticket: "DE*GDF". */
     party:            string;
     maxValidityDays:  number;
+    /** The algorithms a ticket key may be of, the first the one preferred. */
+    algorithms?:      string[];
     /** The account of whoever reads them, with the limits of its tickets. */
     account?:         OwnAccount;
     issuer:           OwnKey;

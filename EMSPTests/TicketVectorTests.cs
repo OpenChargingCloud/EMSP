@@ -73,7 +73,8 @@ namespace cloud.charging.open.EMSP.Tests
                     MaxKW:       MaxKW,
                     MaxMinutes:  MaxMinutes,
                     MaxKWh:      MaxKWh,
-                    Conditions:  Conditions);
+                    Conditions:  Conditions,
+                    Version:     2);
 
         private static readonly TicketConditions Held = new (Current:    TicketCurrent.AC,
                                                              Countries:  [ "DE", "AT" ],
@@ -136,6 +137,56 @@ namespace cloud.charging.open.EMSP.Tests
 
             Assert.That(ChargingTicket.TryDecode(Convert.FromHexString(Plain), out var plain, out error), Is.True, error);
             Assert.That(plain!.Conditions, Is.Null);
+
+        }
+
+        #endregion
+
+        #region TheCompositeVectorOfVersion3IsWrittenAndRead()
+
+        /// <summary>
+        /// The fourth vector of the paper: the third, in version 3, its key
+        /// the composite of ML-DSA-44 and Ed25519 whose private key is 64
+        /// zero bytes - known to everyone, as the P-256 key of the others.
+        /// </summary>
+        [Test]
+        public void TheCompositeVectorOfVersion3IsWrittenAndRead()
+        {
+
+            var key      = COSEKey.From(CompositeMLDsaPrivateKeyParameters.FromEncoding(CompositeMLDsaParameters.MLDsa44Ed25519, new Byte[64])).ToPublicCOSEKey();
+
+            var payload  = new ChargingTicket(Id:          Enumerable.Range(0, 16).Select(at => (Byte) at).ToArray(),
+                                              EMSP:        "DE*GDF",
+                                              Key:         key,
+                                              NotBefore:   NotBefore,
+                                              NotAfter:    NotAfter,
+                                              MaxKW:       11.5m,
+                                              MaxMinutes:  120,
+                                              MaxKWh:      20,
+                                              Conditions:  Held,
+                                              Version:     3).Encode();
+
+            var hex      = Convert.ToHexString(payload);
+
+            Assert.Multiple(() => {
+                Assert.That(Convert.ToHexString(SHA256.HashData(key.Pub!)),  Is.EqualTo("B930F85DD9BE4A043A2886286E6DEC21CBDD88F8E9D9AA57075F2B7C8C08AD32"), "another public key");
+                Assert.That(payload,                                         Has.Length.EqualTo(1544));
+                Assert.That(hex,                                             Does.StartWith("A961760362696450000102030405060708090A0B0C0D0E0F636578701A6B402700636B6579A3010703383920590540" + Convert.ToHexString(key.Pub!)));
+                Assert.That(hex,                                             Does.EndWith(Conditions[Conditions.IndexOf("636E6266", StringComparison.Ordinal)..]));
+                Assert.That(Convert.ToHexString(SHA256.HashData(payload)),   Is.EqualTo("421C802B2D93F9D47388BC15648F350CD2490BEC0FD54FD892410030369B64D3"));
+            });
+
+            Assert.That(ChargingTicket.TryDecode(payload, out var ticket, out var error), Is.True, error);
+
+            Assert.Multiple(() => {
+                Assert.That(ticket!.Version,                       Is.EqualTo(3));
+                Assert.That(TicketAlgorithms.OfCOSEKey(ticket.Key), Is.EqualTo(COSEAlgorithm.MLDsa44Ed25519));
+                Assert.That(Convert.ToHexString(ticket.Encode()),  Is.EqualTo(hex), "written otherwise here");
+            });
+
+            var asVersion2 = Convert.FromHexString("A9617602" + hex[8..]);
+
+            Assert.That(ChargingTicket.TryDecode(asVersion2, out _, out error), Is.False, "a composite key in version 2");
 
         }
 

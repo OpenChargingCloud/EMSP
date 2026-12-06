@@ -16,6 +16,8 @@
 //   RFC 7292  PKCS #12: PFX, safe bags, MAC and its key derivation
 //   RFC 3279  ECDSA-Sig-Value
 
+import { compositeKeyPair, compositeSign, MLDSA44_ED25519, MLDSA44_ED25519_OID, type CompositeKeyPair } from './composite';
+
 const subtle = globalThis.crypto.subtle;
 
 // WebCrypto takes views over an ArrayBuffer and not over a SharedArrayBuffer,
@@ -254,6 +256,36 @@ export async function createCSR(keys: CryptoKeyPair, commonName: string): Promis
 
 }
 
+/**
+ * A PKCS#10 certificate signing request for a composite key of ML-DSA-44 and
+ * Ed25519 [RFC 10073], signed with it, as PEM: the key in its
+ * SubjectPublicKeyInfo and the signature of both its halves, under the one
+ * object identifier whose parameters are absent.
+ */
+export function createCompositeCSR(pair: CompositeKeyPair, commonName: string): string {
+
+    const info = sequence(
+                     integer(0),
+                     sequence(set(sequence(oid(oids.commonName), utf8String(commonName)))),
+                     compositeSPKI(pair.publicKey),
+                     explicit(0, new Uint8Array(0))
+                 );
+
+    return toPEM('CERTIFICATE REQUEST',
+                 sequence(info, algorithm(MLDSA44_ED25519_OID), bitString(compositeSign(pair.privateKey, info))));
+
+}
+
+/** The SubjectPublicKeyInfo of a composite public key: its raw bytes in the BIT STRING. */
+export function compositeSPKI(publicKey: Bytes): Bytes {
+    return sequence(algorithm(MLDSA44_ED25519_OID), bitString(publicKey));
+}
+
+/** The PKCS#8 PrivateKeyInfo of a composite private key: the seed and the key, raw, in the OCTET STRING. */
+export function compositePKCS8(privateKey: Bytes): Bytes {
+    return sequence(integer(0), algorithm(MLDSA44_ED25519_OID), octetString(privateKey));
+}
+
 /** WebCrypto hands back r || s; X.509 wants SEQUENCE { INTEGER r, INTEGER s }. */
 function ecdsaSignature(raw: Bytes): Bytes {
 
@@ -438,12 +470,71 @@ export async function encryptedPrivateKeyPEM(privateKey: CryptoKey, password: st
 
 }
 
+/** A composite private key, shrouded as encryptedPrivateKeyPEM shrouds one on P-256. */
+export async function encryptedCompositeKeyPEM(privateKey: Bytes, password: string): Promise<string> {
+    return toPEM('ENCRYPTED PRIVATE KEY', await shroud(compositePKCS8(privateKey), password));
+}
+
+/**
+ * A key that signs: an ECDSA key on P-256 (COSE alg -7, ES256), or a
+ * composite of ML-DSA-44 and Ed25519 (COSE alg -58) with its public key.
+ */
+export type SigningKey =
+    | { alg: -7;   privateKey: CryptoKey }
+    | { alg: -58;  privateKey: Bytes;  publicKey: Bytes };
+
+/**
+ * The private key in an "ENCRYPTED PRIVATE KEY", opened with its password:
+ * a composite key where its PKCS#8 names the composite, a key on P-256
+ * otherwise.
+ */
+export async function openEncryptedSigningKey(pem: string, password: string): Promise<SigningKey> {
+
+    const pkcs8 = await decryptPrivateKey(pem, password);
+
+    try
+    {
+
+        const [ , algorithmInfo, privateKey ] = children(pkcs8);
+        const [ algorithmId ]                 = children(algorithmInfo!);
+
+        if (same(algorithmId!, oid(MLDSA44_ED25519_OID))) {
+            const pair = compositeKeyPair(contentOf(privateKey!));
+            return { alg: MLDSA44_ED25519, privateKey: pair.privateKey, publicKey: pair.publicKey };
+        }
+
+    }
+    catch
+    {
+        throw new Error('The password does not open the key, or the key is of a kind this page does not know.');
+    }
+
+    return { alg: -7, privateKey: await importP256(pkcs8) };
+
+}
+
 /**
  * The private key in an "ENCRYPTED PRIVATE KEY" as encryptedPrivateKeyPEM
  * writes it, opened with its password - as an ECDSA key on P-256 that signs.
  * A wrong password, or a key of another kind, is said so.
  */
 export async function openEncryptedPrivateKey(pem: string, password: string): Promise<CryptoKey> {
+    return importP256(await decryptPrivateKey(pem, password));
+}
+
+async function importP256(pkcs8: Bytes): Promise<CryptoKey> {
+    try
+    {
+        return await subtle.importKey('pkcs8', pkcs8, { name: 'ECDSA', namedCurve: 'P-256' }, false, [ 'sign' ]);
+    }
+    catch
+    {
+        throw new Error('The password does not open the key, or the key is not one on P-256.');
+    }
+}
+
+/** The PKCS#8 in an "ENCRYPTED PRIVATE KEY", decrypted with its password. */
+async function decryptPrivateKey(pem: string, password: string): Promise<Bytes> {
 
     const der = fromPEM(pem, 'ENCRYPTED PRIVATE KEY')[0];
 
@@ -470,16 +561,13 @@ export async function openEncryptedPrivateKey(pem: string, password: string): Pr
                               [ 'decrypt' ]
                           );
 
-    let pkcs8: Bytes;
-
     try
     {
-        pkcs8 = new Uint8Array(await subtle.decrypt({ name: 'AES-CBC', iv: contentOf(iv!) }, key, contentOf(encrypted!)));
-        return await subtle.importKey('pkcs8', pkcs8, { name: 'ECDSA', namedCurve: 'P-256' }, false, [ 'sign' ]);
+        return new Uint8Array(await subtle.decrypt({ name: 'AES-CBC', iv: contentOf(iv!) }, key, contentOf(encrypted!)));
     }
     catch
     {
-        throw new Error('The password does not open the key, or the key is not one on P-256.');
+        throw new Error('The password does not open the key.');
     }
 
 }

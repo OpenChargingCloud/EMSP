@@ -108,6 +108,26 @@ namespace cloud.charging.open.EMSP.Tests
 
         #endregion
 
+        #region AcceptingES256(Configuration)
+
+        /// <summary>
+        /// The given configuration, with ES256 the one algorithm of the keys:
+        /// for the tests of what was there before the composite keys, which
+        /// make their keys on P-256 with .NET.
+        /// </summary>
+        public static JObject AcceptingES256(JObject Configuration)
+        {
+
+            var contracts = Configuration["contracts"] as JObject ?? new JObject();
+            contracts["signatureAlgorithms"] = new JArray("ES256");
+            Configuration["contracts"] = contracts;
+
+            return Configuration;
+
+        }
+
+        #endregion
+
         #region Offline
 
         /// <summary>

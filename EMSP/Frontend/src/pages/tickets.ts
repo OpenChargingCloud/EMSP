@@ -1,7 +1,8 @@
 import { api, type AccountCertificate, type AccountKeys, type TicketConditions, type TicketLimits, type TicketRecord, type Tickets } from '../api/client';
 import { auth } from '../auth';
-import { generateTicketKey, newTicketId, ticketPayload, ticketRequest, toHex } from '../crypto/cose';
-import { certificateKeyId, createCSR, encryptedPrivateKeyPEM, fromPEM, generateContractKey, openEncryptedPrivateKey } from '../crypto/pkcs';
+import { generateCompositeKey } from '../crypto/composite';
+import { ALGORITHM_NAMES, newTicketKey, newTicketId, ticketPayload, ticketRequest, toHex } from '../crypto/cose';
+import { certificateKeyId, createCompositeCSR, createCSR, encryptedCompositeKeyPEM, encryptedPrivateKeyPEM, fromPEM, generateContractKey, openEncryptedSigningKey } from '../crypto/pkcs';
 import { download } from '../download';
 import { conditionsText, limitsText, listOf, whyNotWithin } from '../limits';
 import { toTheMinute } from '../time';
@@ -208,9 +209,18 @@ export const ticketsPage: Page = {
                 try
                 {
 
+                    // Of the composite of ML-DSA-44 and Ed25519 where the
+                    // EMSP accepts it - by default the one it does - on
+                    // P-256 where it accepts ES256 alone.
+                    const composite  = (keys?.algorithms ?? [ ALGORITHM_NAMES[-58]! ]).includes(ALGORITHM_NAMES[-58]!);
+
                     note.textContent = 'Making a key pair ...';
-                    const pair       = await generateContractKey();
-                    const csr        = await createCSR(pair, auth.user?.username ?? 'driver');
+                    const username   = auth.user?.username ?? 'driver';
+                    const compositeKey = composite ? generateCompositeKey() : null;
+                    const p256Key      = composite ? null : await generateContractKey();
+                    const csr        = compositeKey !== null
+                                           ? createCompositeCSR(compositeKey, username)
+                                           : await createCSR(p256Key!, username);
 
                     note.textContent = 'Asking the EMSP for the certificate ...';
                     const issued     = await api.accountKeys.issue(csr, label);
@@ -218,7 +228,9 @@ export const ticketsPage: Page = {
                     if (cancelled)
                         return;
 
-                    const file       = await encryptedPrivateKeyPEM(pair.privateKey, password) + issued.certificate;
+                    const file       = (compositeKey !== null
+                                            ? await encryptedCompositeKeyPEM(compositeKey.privateKey, password)
+                                            : await encryptedPrivateKeyPEM(p256Key!.privateKey, password)) + issued.certificate;
 
                     download(file, `${auth.user?.username ?? 'driver'}-account-key-${issued.accountCertificate.id.slice(0, 8)}.pem`, 'application/x-pem-file');
 
@@ -562,14 +574,14 @@ export const ticketsPage: Page = {
 
                     note.textContent   = 'Opening your account key ...';
                     const text         = await file.text();
-                    const accountKey   = await openEncryptedPrivateKey(text, keyPassword);
+                    const accountKey   = await openEncryptedSigningKey(text, keyPassword);
                     const certificate  = fromPEM(text)[0];
 
                     if (certificate === undefined)
                         throw new Error('The file holds no certificate beside the key: choose the file this page saved.');
 
                     note.textContent   = 'Making the ticket ...';
-                    const ticketKey    = await generateTicketKey();
+                    const ticketKey    = await newTicketKey(tickets!.algorithms ?? [ ALGORITHM_NAMES[-58]! ]);
                     const id           = newTicketId();
                     const now          = Date.now();
 
@@ -585,7 +597,7 @@ export const ticketsPage: Page = {
                                              conditions
                                          });
 
-                    const request      = await ticketRequest(payload, ticketKey.privateKey, accountKey, await certificateKeyId(certificate));
+                    const request      = await ticketRequest(payload, ticketKey.alg === -58 ? ticketKey : ticketKey.privateKey, accountKey, await certificateKeyId(certificate));
 
                     note.textContent   = 'Asking the EMSP to sign it ...';
                     const issued       = await api.tickets.issue(toBase64(request));
@@ -594,7 +606,9 @@ export const ticketsPage: Page = {
                         return;
 
                     const signed       = Uint8Array.from(atob(issued.ticket), c => c.charCodeAt(0));
-                    const keyFile      = await encryptedPrivateKeyPEM(ticketKey.privateKey, ticketPassword);
+                    const keyFile      = ticketKey.alg === -58
+                                             ? await encryptedCompositeKeyPEM(ticketKey.privateKey, ticketPassword)
+                                             : await encryptedPrivateKeyPEM(ticketKey.privateKey, ticketPassword);
 
                     lastTicket = { id: toHex(id), ticket: signed, key: keyFile };
 

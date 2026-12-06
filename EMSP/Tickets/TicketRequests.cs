@@ -271,20 +271,23 @@ namespace cloud.charging.open.EMSP.Tickets
 
         /// <summary>
         /// Whether it is signed by the ticket's key, and by nobody else: one
-        /// signature, kid "ticket" in its protected header, ES256.
+        /// signature, kid "ticket" in its protected header, of the algorithm
+        /// of the ticket's key.
         /// </summary>
         public Boolean IsSignedBy(COSEKey TicketKey)
 
             => Message.Signatures.Count == 1 &&
+               TicketAlgorithms.OfCOSEKey(TicketKey) is COSEAlgorithm algorithm &&
                ChargingTicket.KeyIdOf(Message.Signatures[0])?.SequenceEqual(ChargingTicket.TicketKeyId) == true &&
-               ChargingTicket.Verifies(TicketKey.ToPublicKey(), Message, Message.Signatures[0]);
+               ChargingTicket.Verifies(TicketKey.ToPublicKey(), Message, Message.Signatures[0], algorithm);
 
         #endregion
 
         #region Countersign(Issuer, Token, AuthRef, SignedAt)
 
         /// <summary>
-        /// The request with this EMSP's signature added: ES256, kid the
+        /// The request with this EMSP's signature added: of the ticket
+        /// issuer's algorithm, kid the
         /// SHA-256 of the ticket issuer's certificate, the token, the
         /// authorization reference and when it signed in its protected header.
         /// </summary>
@@ -295,7 +298,7 @@ namespace cloud.charging.open.EMSP.Tickets
 
             => Message.AddSignature(
                    Issuer.COSEKey,
-                   ChargingTicket.SignatureHeader(Issuer.KeyId).
+                   ChargingTicket.SignatureHeader(Issuer.Algorithm, Issuer.KeyId).
                        Set(CBORValue.FromText(TokenLabel),     CBORValue.FromText(Token)).
                        Set(CBORValue.FromText(AuthRefLabel),   CBORValue.FromText(AuthRef)).
                        Set(CBORValue.FromText(SignedAtLabel),  CBORValue.FromInt64(SignedAt.ToUnixTimeSeconds()))

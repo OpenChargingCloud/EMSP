@@ -72,7 +72,7 @@ namespace cloud.charging.open.EMSP.Tests
             {
                 var configuration = TestEMSPs.Offline;
                 configuration["ocpi"] = new JObject(new JProperty("versions", new JArray("2.1.1", "2.2.1", "2.3.0")));
-                return configuration;
+                return TestEMSPs.AcceptingES256(configuration);
             }
         }
 
@@ -466,7 +466,7 @@ namespace cloud.charging.open.EMSP.Tests
                 Assert.That(signed.Signatures[0].ProtectedHeaderBytes,                 Is.EqualTo(sent.Signatures[0].ProtectedHeaderBytes));
                 Assert.That(signed.Signatures[0].Signature,                            Is.EqualTo(sent.Signatures[0].Signature), "the phone's signature was changed");
                 Assert.That(ChargingTicket.KeyIdOf(theirs!),                           Is.EqualTo(SHA256.HashData(Issuer.RawData)));
-                Assert.That(ChargingTicket.Verifies(issuer, signed, theirs!),          Is.True, "not signed by the ticket issuer");
+                Assert.That(ChargingTicket.Verifies(issuer, signed, theirs!, COSEAlgorithm.ES256),          Is.True, "not signed by the ticket issuer");
                 Assert.That(Text(TicketRequest.TokenLabel),                            Is.EqualTo(Token),   "the token is not in the protected header");
                 Assert.That(Text(TicketRequest.AuthRefLabel),                          Is.EqualTo(AuthRef), "the reference is not in the protected header");
                 Assert.That(theirs!.ProtectedHeader.TryGet(CBORValue.FromText(TicketRequest.SignedAtLabel), out var iat) &&
@@ -907,9 +907,9 @@ namespace cloud.charging.open.EMSP.Tests
 
             var request           = COSESign.Sign(ticket.Encode(),
                                                   Private(ticketKey),
-                                                  ChargingTicket.SignatureHeader(ChargingTicket.TicketKeyId),
+                                                  ChargingTicket.SignatureHeader(COSEAlgorithm.ES256, ChargingTicket.TicketKeyId),
                                                   BodyProtectedHeader: ChargingTicket.BodyHeader).
-                                        AddSignature(Private(accountKey), ChargingTicket.SignatureHeader(accountKeyId));
+                                        AddSignature(Private(accountKey), ChargingTicket.SignatureHeader(COSEAlgorithm.ES256, accountKeyId));
 
             var answer            = await HTTP.PostAsync("/api/v1/tickets", JSONBody(new JProperty("request", Convert.ToBase64String(request.ToByteArray()))));
             var body              = JObject.Parse(await answer.Content.ReadAsStringAsync());
@@ -959,7 +959,7 @@ namespace cloud.charging.open.EMSP.Tests
 
             => COSESign.Sign(CBORValue.FromMap(Payload).ToByteArray(new CBORWriterOptions { Deterministic = true }),
                              Private(TicketKey),
-                             ChargingTicket.SignatureHeader(ChargingTicket.TicketKeyId),
+                             ChargingTicket.SignatureHeader(COSEAlgorithm.ES256, ChargingTicket.TicketKeyId),
                              BodyProtectedHeader: new COSEHeaders((COSEHeaderLabel.ContentType, CBORValue.FromText(ContentType)))).
                    ToByteArray();
 

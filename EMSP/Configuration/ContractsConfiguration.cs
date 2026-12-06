@@ -49,12 +49,14 @@ namespace cloud.charging.open.EMSP.Configuration
     /// <param name="TicketLimits">The most a charging ticket may promise, where a driver has no limits of their own.</param>
     /// <param name="TicketConditions">Where every charging ticket has to say it may be used, where a driver has no conditions of their own.</param>
     /// <param name="AcceptTicketsV1">Whether a request for a ticket of version 1, without conditions, is still signed - for the time the apps take to write version 2.</param>
+    /// <param name="SignatureAlgorithms">The algorithms an account key and a ticket key may be of, the first what this EMSP makes its own keys of: ML-DSA-44-Ed25519 alone, unless the file says otherwise.</param>
     public sealed record ContractsConfiguration(Boolean?               SelfSignUp      = null,
                                                 UInt32?                ValidityDays    = null,
                                                 Boolean?                   ApproveDrivers    = null,
                                                 Drivers.TicketLimits?      TicketLimits      = null,
                                                 Tickets.TicketConditions?  TicketConditions  = null,
-                                                Boolean?                   AcceptTicketsV1   = null)
+                                                Boolean?                   AcceptTicketsV1   = null,
+                                                IReadOnlyList<org.GraphDefined.Vanaheimr.Illias.COSEAlgorithm>?  SignatureAlgorithms  = null)
     {
 
         #region Data
@@ -101,6 +103,14 @@ namespace cloud.charging.open.EMSP.Configuration
         /// </summary>
         public const Boolean  DefaultAcceptTicketsV1 = true;
 
+        /// <summary>
+        /// The algorithms a key may be of, where the file says nothing:
+        /// ML-DSA-44 and Ed25519 as one composite, alone - ES256 is accepted
+        /// where the file lists it, for the keys made before.
+        /// </summary>
+        public static IReadOnlyList<org.GraphDefined.Vanaheimr.Illias.COSEAlgorithm>  DefaultSignatureAlgorithms
+            => Tickets.TicketAlgorithms.Default;
+
         #endregion
 
 
@@ -121,9 +131,39 @@ namespace cloud.charging.open.EMSP.Configuration
             if (!ConfigurationReader.TryReadBoolean(JSON, "selfSignUp",     SectionName,                                   out var selfSignUp,     out Error) ||
                 !ConfigurationReader.TryReadUInt32 (JSON, "validityDays",   SectionName, MinValidityDays, MaxValidityDays, out var validityDays,   out Error) ||
                 !ConfigurationReader.TryReadBoolean(JSON, "approveDrivers", SectionName,                                   out var approveDrivers, out Error) ||
-                !ConfigurationReader.TryReadBoolean(JSON, "acceptTicketsV1", SectionName,                                  out var ticketsV1,      out Error))
+                !ConfigurationReader.TryReadBoolean(JSON, "acceptTicketsV1", SectionName,                                  out var ticketsV1,      out Error) ||
+                !ConfigurationReader.TryReadStrings(JSON, "signatureAlgorithms", SectionName, 8, 64,                       out var algorithmNames, out Error))
             {
                 return false;
+            }
+
+            List<org.GraphDefined.Vanaheimr.Illias.COSEAlgorithm>? signatureAlgorithms = null;
+
+            if (algorithmNames is not null)
+            {
+
+                signatureAlgorithms = [];
+
+                foreach (var algorithmName in algorithmNames)
+                {
+
+                    if (!Tickets.TicketAlgorithms.TryParse(algorithmName, out var algorithm))
+                    {
+                        Error = $"'{SectionName}.signatureAlgorithms' knows {Tickets.TicketAlgorithms.Names(Tickets.TicketAlgorithms.Known)}, and not '{algorithmName}'.";
+                        return false;
+                    }
+
+                    if (!signatureAlgorithms.Contains(algorithm))
+                        signatureAlgorithms.Add(algorithm);
+
+                }
+
+                if (signatureAlgorithms.Count == 0)
+                {
+                    Error = $"'{SectionName}.signatureAlgorithms' names one algorithm at least: no key could be accepted otherwise.";
+                    return false;
+                }
+
             }
 
             Drivers.TicketLimits? ticketLimits = null;
@@ -158,7 +198,7 @@ namespace cloud.charging.open.EMSP.Configuration
 
             }
 
-            Configuration = new ContractsConfiguration(selfSignUp, validityDays, approveDrivers, ticketLimits, ticketConditions, ticketsV1);
+            Configuration = new ContractsConfiguration(selfSignUp, validityDays, approveDrivers, ticketLimits, ticketConditions, ticketsV1, signatureAlgorithms);
             return true;
 
         }
@@ -181,6 +221,7 @@ namespace cloud.charging.open.EMSP.Configuration
             if (TicketLimits is not null) json.Add("ticketLimits", TicketLimits.ToJSON());
             if (TicketConditions is not null) json.Add("ticketConditions", TicketConditions.ToJSON());
             if (AcceptTicketsV1.HasValue) json.Add("acceptTicketsV1", AcceptTicketsV1.Value);
+            if (SignatureAlgorithms is not null) json.Add("signatureAlgorithms", new JArray(SignatureAlgorithms.Select(algorithm => algorithm.Name)));
 
             return json;
 

@@ -524,9 +524,9 @@ looks after this EMSP is deleted by an administrator.
 
 ## Account keys and charging tickets
 
-A driver may have any number of **account keys**: long-term keys on P-256 that
-say "this is me" and open nothing on their own. The Keys & tickets page makes
-one in the browser and sends its PKCS#10 signing request -
+A driver may have any number of **account keys**: long-term keys that say
+"this is me" and open nothing on their own. The Keys & tickets page makes one
+in the browser and sends its PKCS#10 signing request -
 `POST /api/v1/account-keys` with `{"csr", "label"}`; any app may send its own -
 and this EMSP signs a certificate to the account below its **account CA**, good
 for two years from a minute before it was made, `digitalSignature` and nothing
@@ -534,6 +534,36 @@ else. The page saves the key, encrypted with a password the driver chooses
 (PKCS#8, PBES2, PBKDF2-HMAC-SHA256, AES-256-CBC, as OpenSSL reads it), and the
 certificate as one PEM file. A driver takes a key back with
 `POST /api/v1/account-keys/{id}/revoke`; leaving takes every key back.
+
+**Signature algorithms.** Every key here - the account keys, the ticket keys,
+the account CA and the ticket issuer - is, by default, a composite of
+**ML-DSA-44 and Ed25519**: one key of both, whose signature is valid only where
+both halves are, so that a quantum computer has to break ML-DSA as well as a
+classical attacker Ed25519 - `id-MLDSA44-Ed25519-SHA512`
+(1.3.6.1.5.5.7.6.39) of [RFC 10073](https://www.rfc-editor.org/rfc/rfc10073)
+in X.509, COSE algorithm -58 of
+[draft-ietf-jose-pq-composite-sigs](https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/),
+requested there and not yet registered. A public key is 1344 bytes, a
+signature 2484. **ES256** - ECDSA on P-256, what this EMSP made before - is
+accepted only where the configuration lists it:
+
+```json
+{
+  "contracts": {
+    "signatureAlgorithms": [ "ML-DSA-44-Ed25519", "ES256" ]
+  }
+}
+```
+
+The list is what an account key and a ticket key may be of; the first in it is
+what this EMSP makes its own keys of. Without the section the composite alone
+is accepted: an account key on P-256 made before is then refused, and so is
+every ticket asked for with it - list ES256 for as long as drivers still have
+them. The browser makes keys of the first algorithm of the list it knows; the
+composite is [noble](https://paulmillr.com/noble/)'s ML-DSA and Ed25519
+(`@noble/post-quantum`, `@noble/curves`) in the browser and Bouncy Castle's
+under [Styx](https://github.com/Vanaheimr/Styx)'s `CompositeMLDsa` on the
+server, both checked against the vectors of the RFC.
 
 A **charging ticket** says that whoever holds a key may charge - between two
 moments, within limits, under conditions - on this EMSP's word, without
@@ -545,10 +575,10 @@ It is a COSE_Sign (RFC 9052, CBOR tag 98) whose payload is a CBOR map:
 ```
 {
   "typ":        "ChargingTicket",
-  "v":          2,
+  "v":          3,
   "id":         h'16 random bytes',
   "emsp":       "DE*GDF",
-  "key":        { 1: 2, -1: 1, -2: h'x', -3: h'y' },    ; the ticket's key, a COSE_Key on P-256
+  "key":        { 1: 7, 3: -58, -1: h'1344 bytes' },    ; the ticket's key, a COSE_Key of ML-DSA-44-Ed25519
   "nbf":        1791560000,                             ; seconds since 1970
   "exp":        1791646400,
   "limits":     { "kW": 22, "minutes": 120, "kWh": 40 }, ; each optional
@@ -574,17 +604,20 @@ over this EMSP's. A request that does not name them, or names more than they
 allow, is refused: this EMSP adds nothing to what the driver signed. The
 driver sees them on the Keys & tickets page, which offers them.
 
-Everything is written in version 2. A request of version 1 - without
-conditions - is still signed while `contracts.acceptTicketsV1` is true, the
-default for now, with a warning in the log; set it to false once every app
-writes version 2.
+Everything is written in version 3, whose key may be of any algorithm this
+EMSP accepts - an AKP key of the composite, or `{ 1: 2, -1: 1, -2: h'x', -3:
+h'y' }` on P-256 where ES256 is listed. Version 2 is the same with a key on
+P-256 alone. A request of version 1 - without conditions - is still signed
+while `contracts.acceptTicketsV1` is true, the default for now, with a warning
+in the log; set it to false once every app writes version 2 or later.
 
 1. The driver's browser makes a key pair for this ticket alone and writes
    the payload - deterministic CBOR, the body's protected header
    `{3: "application/charging-ticket+cbor"}`.
-2. It signs it twice with ES256: with the ticket key - kid `"ticket"`, which
-   shows it holds it - and with one of the driver's account keys - kid the
-   SHA-256 of its certificate, which shows whose it is - and sends it:
+2. It signs it twice, each key in its own algorithm: with the ticket key -
+   kid `"ticket"`, which shows it holds it - and with one of the driver's
+   account keys - kid the SHA-256 of its certificate, which shows whose it
+   is - and sends it:
    `POST /api/v1/tickets` with `{"request": "<base64>"}`, or as
    `application/cose`.
 3. This EMSP checks the ticket - for this EMSP, not over, beginning no more
@@ -593,7 +626,10 @@ writes version 2.
    certificate of the account that asks, good at that moment.
 4. It takes the account's signature off, signs the ticket with its **ticket
    issuer's** key - kid the SHA-256 of its certificate - and answers with the
-   ticket signed by the ticket key and by itself, the payload unchanged.
+   ticket signed by the ticket key and by itself, the payload unchanged. Of
+   the composite, a ticket is some 6.5 KB: its key and two signatures of 2484
+   bytes; a request, a ticket or a start this EMSP reads is 16 KiB at the
+   most.
 
 The page saves the ticket (`ticket-<id>.cose`) and the ticket's key, encrypted
 with a password of its own. A charge point operator who holds the ticket
@@ -606,7 +642,30 @@ nobody else is told.
 
 The account CA and the ticket issuer are made at the first start and kept
 below `pki/accounts/` and `pki/tickets/` beside the configuration, with the
-account certificates and an index of the tickets signed.
+account certificates and an index of the tickets signed: a composite key as
+`account_ca.ml-dsa-44-ed25519.key.pem` and `.cert.pem`, a key on P-256 in the
+files without the suffix it was kept in before. A ticket issuer is made of
+every algorithm listed, the first of them signing; a ticket signed by any of
+them is believed, so that the tickets signed before ES256 was put second stay
+good until they are over.
+
+**Signing in with an account key.** An account key also signs its driver in,
+without a password - in the browser, and in an app:
+
+- `POST /api/v1/auth/key/challenge`, by anybody: `{"challenge": 32 bytes in
+  Base64, "expires", "emsp", "algorithms"}`, good once and for a minute.
+- `POST /api/v1/auth/key/login` with `{"request": "<base64>"}`, or as
+  `application/cose`: a COSE_Sign of `application/key-login+cbor`, signed
+  once by the account key - kid the SHA-256 of its certificate, alg that of
+  the key - over `{"typ": "KeyLogin", "v": 1, "emsp": "DE*GDF", "challenge":
+  h'32 bytes', "at": seconds}`. This EMSP takes the challenge - an answer
+  given twice finds none - checks the certificate valid and of an algorithm
+  it accepts, and the signature its key's, and signs the account in as the
+  password does: the account as `/ext/auth/me` has it and the two cookies of
+  a session of the HTTPExt API.
+
+Ten challenges and answers a minute from one address at the most. Taking the
+certificate back ends every session its key opened; the password's stay.
 
 The holder of a ticket **starts and stops** a charge with it through this
 EMSP:

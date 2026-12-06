@@ -22,7 +22,11 @@ using System.Security.Cryptography.X509Certificates;
 
 using Newtonsoft.Json.Linq;
 
-using Org.BouncyCastle.Security;
+using Org.BouncyCastle.Asn1.X509;
+using Org.BouncyCastle.Math;
+using Org.BouncyCastle.Pkcs;
+using Org.BouncyCastle.X509;
+using Org.BouncyCastle.X509.Extension;
 
 using org.GraphDefined.Vanaheimr.Illias;
 using org.GraphDefined.Vanaheimr.Hermod.HTTP;
@@ -92,8 +96,16 @@ namespace cloud.charging.open.EMSP
         /// <summary>Every account certificate issued.</summary>
         public AccountCertificateRegistry  AccountCertificates  { get; private set; } = default!;
 
-        /// <summary>What the charging tickets are signed by.</summary>
+        /// <summary>What the charging tickets are signed by: the issuer of the first of the signature algorithms.</summary>
         public SigningKey                  TicketIssuer         { get; private set; } = default!;
+
+        /// <summary>
+        /// A ticket issuer of each of the signature algorithms, the first the
+        /// one that signs: a ticket signed by any of them is believed, so that
+        /// the tickets signed before the operator put another algorithm
+        /// first stay good until they are over.
+        /// </summary>
+        public IReadOnlyList<SigningKey>   TicketIssuers        { get; private set; } = [];
 
         /// <summary>Every charging ticket signed.</summary>
         public IssuedTicketRegistry        IssuedTickets        { get; private set; } = default!;
@@ -128,6 +140,7 @@ namespace cloud.charging.open.EMSP
             AccountCA            = SigningKey.OpenOrCreate(
                                        Path.Combine(PKIDirectory, AccountsDirectoryName),
                                        "account_ca",
+                                       SignatureAlgorithms[0],
                                        Subject($"{BusinessDetails.Name} Account CA"),
                                        IsAuthority:  true,
                                        OwnKeyValidity,
@@ -136,14 +149,17 @@ namespace cloud.charging.open.EMSP
 
             AccountCertificates  = new AccountCertificateRegistry(Path.Combine(PKIDirectory, AccountsDirectoryName, "certificates"));
 
-            TicketIssuer         = SigningKey.OpenOrCreate(
+            TicketIssuers        = SignatureAlgorithms.Select(algorithm => SigningKey.OpenOrCreate(
                                        Path.Combine(PKIDirectory, TicketsDirectoryName),
                                        "ticket_issuer",
+                                       algorithm,
                                        Subject($"{BusinessDetails.Name} Charging Ticket Issuer"),
                                        IsAuthority:  false,
                                        OwnKeyValidity,
                                        now
-                                   );
+                                   )).ToArray();
+
+            TicketIssuer         = TicketIssuers[0];
 
             IssuedTickets        = new IssuedTicketRegistry(Path.Combine(PKIDirectory, TicketsDirectoryName, "issued"));
 
@@ -153,8 +169,8 @@ namespace cloud.charging.open.EMSP
             Log.Log(
                 TicketIssuer.WasCreated ? LogLevel.Notice : LogLevel.Info,
                 TicketIssuer.WasCreated
-                    ? $"A charging ticket issuer was made for {TicketParty}, fingerprint {TicketIssuer.Fingerprint}. Hand '{TicketIssuer.CertificatePath}' to every CPO that should believe this EMSP's charging tickets."
-                    : $"The charging ticket issuer (fingerprint {TicketIssuer.Fingerprint}) and the account CA were read; {AccountCertificates.All.Count} account certificate(s) and {IssuedTickets.All.Count} ticket(s) on record.",
+                    ? $"A charging ticket issuer of {TicketIssuer.Algorithm.Name} was made for {TicketParty}, fingerprint {TicketIssuer.Fingerprint}. Hand '{TicketIssuer.CertificatePath}' to every CPO that should believe this EMSP's charging tickets."
+                    : $"The charging ticket issuer of {TicketIssuer.Algorithm.Name} (fingerprint {TicketIssuer.Fingerprint}) and the account CA of {AccountCA.Algorithm.Name} were read; {AccountCertificates.All.Count} account certificate(s) and {IssuedTickets.All.Count} ticket(s) on record; keys of {TicketAlgorithms.Names(SignatureAlgorithms)} accepted.",
                 "tickets", "pki"
             );
 
@@ -185,53 +201,53 @@ namespace cloud.charging.open.EMSP
             if (label is not null && (label.Length > 64 || label.Any(Char.IsControl)))
                 return Task.FromResult(OCPIOperationResult.Failed("A key's label is one line of 64 characters at the most."));
 
-            CertificateRequest request;
+            Pkcs10CertificationRequest request;
 
             try
             {
-                // Its signature checked: the proof that whoever sent it holds the key.
-                request = CertificateRequest.LoadSigningRequestPem(CSR, HashAlgorithmName.SHA256, CertificateRequestLoadOptions.Default);
+                request = new Pkcs10CertificationRequest(SigningKey.FromPEM(CSR, "CERTIFICATE REQUEST"));
             }
-            catch (Exception e) when (e is CryptographicException or ArgumentException)
+            catch (Exception e)
             {
-                return Task.FromResult(OCPIOperationResult.Failed($"The signing request could not be read, or its signature is not by the key it carries: {e.Message}"));
+                return Task.FromResult(OCPIOperationResult.Failed($"The signing request could not be read: {e.Message}"));
             }
 
-            using (var key = request.PublicKey.GetECDsaPublicKey())
-            {
-                if (key is null || key.ExportParameters(false).Curve.Oid.Value != ECCurve.NamedCurves.nistP256.Oid.Value)
-                    return Task.FromResult(OCPIOperationResult.Failed("An account key is an elliptic curve key on P-256."));
-            }
+            var requestKey = request.GetCertificationRequestInfo().SubjectPublicKeyInfo;
+
+            if (!TicketAlgorithms.TryReadPublicKey(requestKey, out var algorithm, out _) || !SignatureAlgorithms.Contains(algorithm))
+                return Task.FromResult(OCPIOperationResult.Failed($"An account key is a key of {TicketAlgorithms.Names(SignatureAlgorithms)} here."));
+
+            // Its signature checked: the proof that whoever sent it holds the key.
+            if (!IsSignedByItsKey(request, algorithm))
+                return Task.FromResult(OCPIOperationResult.Failed("The signing request's signature is not by the key it carries."));
 
             var now        = TimeProvider.GetUtcNow();
 
-            var subject    = new X500DistinguishedNameBuilder();
-            subject.AddOrganizationName(BusinessDetails.Name);
-            subject.AddOrganizationalUnitName("EV drivers");
-            subject.AddCommonName(User.Id.ToString());
-
-            var toSign     = new CertificateRequest(subject.Build(), request.PublicKey, HashAlgorithmName.SHA256);
-
-            toSign.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
-            toSign.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
-            toSign.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
-            toSign.CertificateExtensions.Add(X509AuthorityKeyIdentifierExtension.CreateFromCertificate(AccountCA.Certificate, true, false));
+            var subject    = new X509Name(
+                                 [ X509Name.O,           X509Name.OU,  X509Name.CN        ],
+                                 [ BusinessDetails.Name, "EV drivers", User.Id.ToString() ]
+                             );
 
             var serial     = RandomNumberGenerator.GetBytes(16);
             serial[0]     &= 0x7F;
 
-            using var certificate = toSign.Create(
-                                        AccountCA.Certificate.SubjectName,
-                                        X509SignatureGenerator.CreateForECDsa(AccountCA.Key),
-                                        now.AddMinutes(-1),
-                                        now.Add(AccountCertificateValidity),
-                                        serial
-                                    );
+            var generator  = new X509V3CertificateGenerator();
+            generator.SetSerialNumber          (new BigInteger(1, serial));
+            generator.SetIssuerDN              (AccountCA.Certificate.SubjectDN);
+            generator.SetSubjectDN             (subject);
+            generator.SetNotBefore             (now.AddMinutes(-1).UtcDateTime);
+            generator.SetNotAfter              (now.Add(AccountCertificateValidity).UtcDateTime);
+            generator.SetSubjectPublicKeyInfo  (requestKey);
+            generator.AddExtension             (X509Extensions.BasicConstraints,        true,  new BasicConstraints(false));
+            generator.AddExtension             (X509Extensions.KeyUsage,                true,  new KeyUsage(KeyUsage.DigitalSignature));
+            generator.AddExtension             (X509Extensions.SubjectKeyIdentifier,    false, X509ExtensionUtilities.CreateSubjectKeyIdentifier(requestKey));
+            generator.AddExtension             (X509Extensions.AuthorityKeyIdentifier,  false, new AuthorityKeyIdentifier(AccountCA.SubjectKeyIdentifier));
 
-            var pem        = certificate.ExportCertificatePem() + "\n";
+            var der        = generator.Generate(AccountCA.SignatureFactory()).GetEncoded();
+            var pem        = SigningKey.PEM("CERTIFICATE", der);
 
             var record     = new AccountCertificate(
-                                 Convert.ToHexString(SHA256.HashData(certificate.RawData)),
+                                 Convert.ToHexString(SHA256.HashData(der)),
                                  User.Id.ToString(),
                                  label,
                                  Convert.ToHexString(serial),
@@ -246,7 +262,7 @@ namespace cloud.charging.open.EMSP
                 return Task.FromResult(OCPIOperationResult.Failed("No account certificate was issued: this EMSP could not write it down. Ask its operator.", NotSaved: true));
             }
 
-            Log.Notice($"An account certificate was issued to '{User.Id}'{(label is not null ? $" for the key '{label}'" : "")}, good until {record.NotAfter:yyyy-MM-dd}, fingerprint {record.Id}.", "tickets", "pki");
+            Log.Notice($"An account certificate was issued to '{User.Id}'{(label is not null ? $" for the key '{label}'" : "")} of {algorithm.Name}, good until {record.NotAfter:yyyy-MM-dd}, fingerprint {record.Id}.", "tickets", "pki");
 
             var json = record.ToJSON(now);
             json["certificate"] = pem;
@@ -261,6 +277,66 @@ namespace cloud.charging.open.EMSP
                            )
                        )
                    );
+
+        }
+
+        #endregion
+
+        #region (private static) IsSignedByItsKey(Request, Algorithm)
+
+        /// <summary>
+        /// Whether a signing request is signed by the key it carries, with
+        /// the algorithm of that key.
+        /// </summary>
+        private static Boolean IsSignedByItsKey(Pkcs10CertificationRequest  Request,
+                                                COSEAlgorithm               Algorithm)
+        {
+
+            if (Algorithm.CompositeParameters is not null)
+                return CompositeMLDsaX509.TryVerify(Request, out _);
+
+            try
+            {
+                return Request.SignatureAlgorithm.Algorithm.Id == "1.2.840.10045.4.3.2" &&   // ecdsa-with-SHA256
+                       Request.Verify();
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+
+        }
+
+        #endregion
+
+        #region (private) TryAccountKeyOf(PEM, out Algorithm, out PublicKey)
+
+        /// <summary>
+        /// The algorithm and the public key of an account certificate, where
+        /// it is a key of an algorithm this EMSP accepts.
+        /// </summary>
+        private Boolean TryAccountKeyOf(String                                                           PEM,
+                                        out COSEAlgorithm                                                Algorithm,
+                                        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Org.BouncyCastle.Crypto.AsymmetricKeyParameter?  PublicKey)
+        {
+
+            Algorithm  = default;
+            PublicKey  = null;
+
+            try
+            {
+
+                var certificate = new X509CertificateParser().ReadCertificate(SigningKey.FromPEM(PEM, "CERTIFICATE"));
+
+                return certificate is not null &&
+                       TicketAlgorithms.TryReadPublicKey(certificate.SubjectPublicKeyInfo, out Algorithm, out PublicKey) &&
+                       SignatureAlgorithms.Contains(Algorithm);
+
+            }
+            catch (Exception)
+            {
+                return false;
+            }
 
         }
 
@@ -290,9 +366,12 @@ namespace cloud.charging.open.EMSP
 
             }
 
-            Log.Notice($"'{By.Id}' took the account certificate {revoked.Id} of '{revoked.Owner}' back.", "tickets", "pki");
+            // The sign-ins made with its key end with it.
+            var ended = EndKeyLoginSessions(revoked.Id);
 
-            return Task.FromResult(OCPIOperationResult.Ok($"The account certificate was taken back; no ticket is signed on its word any more."));
+            Log.Notice($"'{By.Id}' took the account certificate {revoked.Id} of '{revoked.Owner}' back{(ended > 0 ? $"; {ended} session(s) signed in with its key ended" : "")}.", "tickets", "pki");
+
+            return Task.FromResult(OCPIOperationResult.Ok($"The account certificate was taken back; no ticket is signed on its word any more, and nobody signs in with its key."));
 
         }
 
@@ -314,6 +393,7 @@ namespace cloud.charging.open.EMSP
             return new JObject(
                        new JProperty("everyone",      Everyone),
                        new JProperty("validityDays",  (Int32) AccountCertificateValidity.TotalDays),
+                       new JProperty("algorithms",    new JArray(SignatureAlgorithms.Select(algorithm => algorithm.Name))),
                        new JProperty("ca",            OwnKeyJSON(AccountCA)),
                        new JProperty("certificates",  new JArray(certificates.Select(certificate => {
                            var json = certificate.ToJSON(now);
@@ -377,8 +457,11 @@ namespace cloud.charging.open.EMSP
             if (IssuedTickets.Contains(ticket.IdText))
                 return Refused($"A ticket {ticket.IdText} was signed before: every ticket has an id of its own.");
 
-            if (ticket.Version < ChargingTicket.LatestVersion && !AcceptTicketsV1)
-                return Refused($"This EMSP signs charging tickets of version {ChargingTicket.LatestVersion} alone, and this one is of version {ticket.Version}.");
+            if (ticket.Version == ChargingTicket.FirstVersion && !AcceptTicketsV1)
+                return Refused($"This EMSP signs charging tickets of version {ChargingTicket.FirstVersion + 1} and later alone, and this one is of version {ticket.Version}.");
+
+            if (TicketAlgorithms.OfCOSEKey(ticket.Key) is not COSEAlgorithm ticketAlgorithm || !SignatureAlgorithms.Contains(ticketAlgorithm))
+                return Refused($"A ticket's key is a key of {TicketAlgorithms.Names(SignatureAlgorithms)} here.");
 
             #endregion
 
@@ -409,7 +492,7 @@ namespace cloud.charging.open.EMSP
             if (own is null || account is null)
                 return Refused("A ticket comes signed twice: with its own key (kid \"ticket\"), and with one of the account's keys (kid: the SHA-256 of its certificate).");
 
-            if (!ChargingTicket.Verifies(ticket.Key.ToPublicKey(), message, own))
+            if (!ChargingTicket.Verifies(ticket.Key.ToPublicKey(), message, own, ticketAlgorithm))
                 return Refused("The ticket's own signature is not by its key.");
 
             var accountId  = ChargingTicket.KeyIdOf(account);
@@ -424,11 +507,11 @@ namespace cloud.charging.open.EMSP
             if (!AccountCertificates.TryReadPEM(certificate, out var pem))
                 return Refused("The account certificate it is signed with could not be read. Ask the operator of this EMSP.");
 
-            using (var accountCertificate = X509Certificate2.CreateFromPem(pem))
-            {
-                if (!ChargingTicket.Verifies(PublicKeyFactory.CreateKey(accountCertificate.PublicKey.ExportSubjectPublicKeyInfo()), message, account))
-                    return Refused("The account's signature is not by the key of the account certificate it names.");
-            }
+            if (!TryAccountKeyOf(pem, out var accountAlgorithm, out var accountKey))
+                return Refused($"The account certificate it is signed with is of a key that is no longer accepted here: of {TicketAlgorithms.Names(SignatureAlgorithms)} alone. Make a new account key.");
+
+            if (!ChargingTicket.Verifies(accountKey, message, account, accountAlgorithm))
+                return Refused("The account's signature is not by the key of the account certificate it names.");
 
             #endregion
 
@@ -440,7 +523,7 @@ namespace cloud.charging.open.EMSP
                                null,
                                message.Payload,
                                [ new COSESignature(own.ProtectedHeaderBytes, null, own.Signature) ]
-                           ).AddSignature(TicketIssuer.COSEKey, ChargingTicket.SignatureHeader(TicketIssuer.KeyId));
+                           ).AddSignature(TicketIssuer.COSEKey, ChargingTicket.SignatureHeader(TicketIssuer.Algorithm, TicketIssuer.KeyId));
 
             var record   = new IssuedTicket(
                                ticket.IdText,
@@ -464,7 +547,7 @@ namespace cloud.charging.open.EMSP
 
             Log.Notice($"A charging ticket was signed for '{User.Id}', good from {ticket.NotBefore:yyyy-MM-dd HH:mm} until {ticket.NotAfter:yyyy-MM-dd HH:mm} UTC.", "tickets");
 
-            if (ticket.Version < ChargingTicket.LatestVersion)
+            if (ticket.Version == ChargingTicket.FirstVersion)
                 Log.Warning($"The charging ticket {ticket.IdText} of '{User.Id}' was asked for in version {ticket.Version}: the app that asked writes version {ChargingTicket.LatestVersion} soon, or its tickets are refused once contracts.acceptTicketsV1 is off.", "tickets");
 
             var bytes    = issued.ToByteArray();
@@ -623,6 +706,7 @@ namespace cloud.charging.open.EMSP
                        new JProperty("everyone",         Everyone),
                        new JProperty("party",            TicketParty),
                        new JProperty("maxValidityDays",  (Int32) MaxTicketValidity.TotalDays),
+                       new JProperty("algorithms",       new JArray(SignatureAlgorithms.Select(algorithm => algorithm.Name))),
                        new JProperty("account",          OwnAccountJSON(Owner ?? "")),
                        new JProperty("issuer",           OwnKeyJSON(TicketIssuer)),
                        new JProperty("tickets",          new JArray(tickets.Select(ticket => ticket.ToJSON(now))))
@@ -638,9 +722,10 @@ namespace cloud.charging.open.EMSP
         private static JObject OwnKeyJSON(SigningKey Key)
 
             => new (
-                   new JProperty("subject",      Key.Certificate.Subject),
+                   new JProperty("subject",      Key.Subject),
+                   new JProperty("algorithm",    Key.Algorithm.Name),
                    new JProperty("fingerprint",  Key.Fingerprint),
-                   new JProperty("notAfter",     new DateTimeOffset(Key.Certificate.NotAfter.ToUniversalTime(), TimeSpan.Zero).ToString("o")),
+                   new JProperty("notAfter",     Key.NotAfter.ToString("o")),
                    new JProperty("pem",          Key.CertificatePEM),
                    new JProperty("file",         Key.CertificatePath)
                );

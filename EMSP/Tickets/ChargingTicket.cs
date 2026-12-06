@@ -41,10 +41,10 @@ namespace cloud.charging.open.EMSP.Tickets
     /// <code>
     /// {
     ///   "typ":        "ChargingTicket",
-    ///   "v":          2,
+    ///   "v":          3,
     ///   "id":         h'16 random bytes',
     ///   "emsp":       "DE*GDF",
-    ///   "key":        { 1: 2, -1: 1, -2: h'x', -3: h'y' },     ; COSE_Key, P-256
+    ///   "key":        { 1: 7, 3: -58, -1: h'1344 bytes' },     ; COSE_Key, ML-DSA-44-Ed25519
     ///   "nbf":        1791560000,                              ; seconds since 1970
     ///   "exp":        1791646400,
     ///   "limits":     { "kW": 22, "minutes": 120, "kWh": 40 }, ; each optional
@@ -53,9 +53,15 @@ namespace cloud.charging.open.EMSP.Tickets
     /// }
     /// </code>
     /// <para>
-    /// Version 1 is the same without "conditions". This EMSP signs requests of
-    /// version 1 while its configuration lets it (contracts.acceptTicketsV1),
-    /// and starts with every ticket of either version it signed.
+    /// Version 3 lets the key be of any algorithm the EMSP accepts
+    /// (contracts.signatureAlgorithms): an AKP key of ML-DSA-44 and Ed25519
+    /// as one composite, or an EC2 key on P-256 - { 1: 2, -1: 1, -2: h'x',
+    /// -3: h'y' }, ES256 - where ES256 is accepted. The ticket's own
+    /// signature is of the algorithm of its key. Version 2 is the same with
+    /// a key on P-256 alone; version 1 is version 2 without "conditions".
+    /// This EMSP signs requests of version 1 while its configuration lets it
+    /// (contracts.acceptTicketsV1), and starts with every ticket of any
+    /// version it signed.
     /// </para>
     /// <para>
     /// Nothing in it says who the driver is: the ticket key is made for this
@@ -70,14 +76,14 @@ namespace cloud.charging.open.EMSP.Tickets
     /// </remarks>
     /// <param name="Id">Sixteen random bytes, chosen by the driver's browser, unique at this EMSP.</param>
     /// <param name="EMSP">The EMSP it is good with, as its party: "DE*GDF".</param>
-    /// <param name="Key">The ticket's public key, on P-256, as a COSE_Key.</param>
+    /// <param name="Key">The ticket's public key, as a COSE_Key: of ML-DSA-44-Ed25519 or on P-256 in version 3, on P-256 before.</param>
     /// <param name="NotBefore">From when.</param>
     /// <param name="NotAfter">Until when.</param>
     /// <param name="MaxKW">The most power a charge with it may draw, or null.</param>
     /// <param name="MaxMinutes">The longest a charge with it may take, or null.</param>
     /// <param name="MaxKWh">The most energy a charge with it may take, or null.</param>
-    /// <param name="Conditions">Where a charge with it may be made, or null: version 2 alone.</param>
-    /// <param name="Version">The version of the payload: 2, or 1 without conditions.</param>
+    /// <param name="Conditions">Where a charge with it may be made, or null: version 2 and later.</param>
+    /// <param name="Version">The version of the payload: 3, 2 with a key on P-256 alone, or 1 without conditions.</param>
     public sealed record ChargingTicket(Byte[]             Id,
                                         String             EMSP,
                                         COSEKey            Key,
@@ -96,7 +102,13 @@ namespace cloud.charging.open.EMSP.Tickets
         public const String  Type          = "ChargingTicket";
 
         /// <summary>The version of the payload a ticket is written in.</summary>
-        public const Int32   LatestVersion  = 2;
+        public const Int32   LatestVersion  = 3;
+
+        /// <summary>
+        /// The first version whose key may be of another algorithm than
+        /// ES256.
+        /// </summary>
+        public const Int32   AgileVersion   = 3;
 
         /// <summary>The first version, without conditions.</summary>
         public const Int32   FirstVersion   = 1;
@@ -160,7 +172,7 @@ namespace cloud.charging.open.EMSP.Tickets
             if (Conditions is { IsEmpty: false } conditions)
             {
 
-                if (Version < LatestVersion)
+                if (Version == FirstVersion)
                     throw new InvalidOperationException($"A charging ticket of version {Version} has no conditions.");
 
                 payload.Add(new ("conditions", conditions.ToCBOR()));
@@ -173,15 +185,17 @@ namespace cloud.charging.open.EMSP.Tickets
 
         #endregion
 
-        #region (static) SignatureHeader(KeyId) / KeyIdOf(Signature)
+        #region (static) SignatureHeader(Algorithm, KeyId) / KeyIdOf(Signature)
 
         /// <summary>
-        /// The protected header of an ES256 signature by the given key:
-        /// { 1: -7, 4: kid }.
+        /// The protected header of a signature of the given algorithm by the
+        /// given key: { 1: alg, 4: kid } - { 1: -58, ... } for
+        /// ML-DSA-44-Ed25519, { 1: -7, ... } for ES256.
         /// </summary>
-        public static COSEHeaders SignatureHeader(Byte[] KeyId)
+        public static COSEHeaders SignatureHeader(COSEAlgorithm  Algorithm,
+                                                  Byte[]         KeyId)
 
-            => COSEHeaders.Create(COSEAlgorithm.ES256, KeyId);
+            => COSEHeaders.Create(Algorithm, KeyId);
 
         /// <summary>
         /// Whose key a signature names in its protected header - a kid in its
@@ -193,19 +207,21 @@ namespace cloud.charging.open.EMSP.Tickets
 
         #endregion
 
-        #region (static) Verifies(Key, Message, Signature)
+        #region (static) Verifies(Key, Message, Signature, Algorithm)
 
         /// <summary>
-        /// Whether a signature of a COSE_Sign is an ES256 signature by the
-        /// given key over its body and payload.
+        /// Whether a signature of a COSE_Sign is a signature of the given
+        /// algorithm - the algorithm of the key - by the given key over its
+        /// body and payload. A signature that names another algorithm is not.
         /// </summary>
         public static Boolean Verifies(AsymmetricKeyParameter  Key,
                                        COSESign                Message,
-                                       COSESignature           Signature)
+                                       COSESignature           Signature,
+                                       COSEAlgorithm           Algorithm)
         {
             try
             {
-                return Message.Verify(Signature, Key, out _, ExpectedAlgorithm: COSEAlgorithm.ES256);
+                return Message.Verify(Signature, Key, out _, ExpectedAlgorithm: Algorithm);
             }
             catch (Exception e) when (e is COSEException or CryptoException or ArgumentException or InvalidCastException)
             {
@@ -276,9 +292,15 @@ namespace cloud.charging.open.EMSP.Tickets
 
                 }
 
-                if (type != Type || version is not (FirstVersion or LatestVersion))
+                if (type != Type || version is not (>= FirstVersion and <= LatestVersion))
                 {
-                    Error = $"It is no charging ticket of a version this EMSP knows: \"typ\" has to say \"{Type}\" and \"v\" {LatestVersion} - or {FirstVersion}, the version before.";
+                    Error = $"It is no charging ticket of a version this EMSP knows: \"typ\" has to say \"{Type}\" and \"v\" {LatestVersion} - or one of the versions before, down to {FirstVersion}.";
+                    return false;
+                }
+
+                if (key is not null && version < AgileVersion && TicketAlgorithms.OfCOSEKey(key) != COSEAlgorithm.ES256)
+                {
+                    Error = $"A charging ticket of version {version} has a key on P-256: a key of another algorithm is of version {AgileVersion}.";
                     return false;
                 }
 
@@ -289,7 +311,7 @@ namespace cloud.charging.open.EMSP.Tickets
 
                     if (version == FirstVersion)
                     {
-                        Error = $"A charging ticket of version {FirstVersion} has no \"conditions\": they are of version {LatestVersion}.";
+                        Error = $"A charging ticket of version {FirstVersion} has no \"conditions\": they are of version {FirstVersion + 1} and later.";
                         return false;
                     }
 
@@ -353,26 +375,34 @@ namespace cloud.charging.open.EMSP.Tickets
         #region (private static) TryReadKey(Value, out Key, out Error)
 
         /// <summary>
-        /// A public key on P-256 from a COSE_Key, checked to be a point on the
-        /// curve.
+        /// A public key of a known algorithm from a COSE_Key: an AKP key of
+        /// ML-DSA-44-Ed25519, or an EC2 key on P-256 checked to be a point on
+        /// the curve. Whether the EMSP accepts its algorithm, and whether the
+        /// version of the ticket allows it, is decided elsewhere.
         /// </summary>
         private static Boolean TryReadKey(CBORValue                          Value,
                                           [NotNullWhen(true)]  out COSEKey?  Key,
                                           [NotNullWhen(false)] out String?   Error)
         {
 
-            if (!COSEKey.TryParse(Value, out Key, out _) ||
-                Key.KeyType != COSEKeyType.EC2 || Key.Curve != COSECurve.P256 || Key.X?.Length != 32 || Key.Y?.Length != 32)
+            if (!COSEKey.TryParse(Value, out Key, out _) || TicketAlgorithms.OfCOSEKey(Key) is null)
             {
                 Key    = null;
-                Error  = "The key is no COSE_Key of an elliptic curve key on P-256 (kty 2, crv 1, x and y of 32 bytes).";
+                Error  = "The key is no COSE_Key of ML-DSA-44-Ed25519 (kty 7, alg -58, pub of 1344 bytes) or of an elliptic curve key on P-256 (kty 2, crv 1, x and y of 32 bytes).";
+                return false;
+            }
+
+            if (Key.IsPrivate)
+            {
+                Key    = null;
+                Error  = "The key in a ticket is its public key: the private one stays with whoever holds the ticket.";
                 return false;
             }
 
             if (!Key.TryToPublicKey(out _, out _))
             {
                 Key    = null;
-                Error  = "The key is no point on P-256.";
+                Error  = "The key is no public key of its algorithm: no point on P-256, or no composite key.";
                 return false;
             }
 

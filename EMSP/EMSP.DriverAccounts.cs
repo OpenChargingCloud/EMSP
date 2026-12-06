@@ -91,6 +91,13 @@ namespace cloud.charging.open.EMSP
         public Boolean                AcceptTicketsV1
             => contractSettings.AcceptTicketsV1 ?? ContractsConfiguration.DefaultAcceptTicketsV1;
 
+        /// <summary>
+        /// The algorithms an account key and a ticket key may be of, the
+        /// first what this EMSP's own keys are made of.
+        /// </summary>
+        public IReadOnlyList<COSEAlgorithm> SignatureAlgorithms
+            => contractSettings.SignatureAlgorithms ?? ContractsConfiguration.DefaultSignatureAlgorithms;
+
         #endregion
 
 

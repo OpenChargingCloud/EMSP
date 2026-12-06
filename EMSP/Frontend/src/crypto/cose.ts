@@ -1,13 +1,18 @@
 // A charging ticket, in the browser: its payload in CBOR, and the request for
-// it - a COSE_Sign (RFC 9052, tag 98) signed twice with ES256, once with the
-// ticket's own key to show it is held, once with one of the driver's account
-// keys to show whose it is. The EMSP takes the second signature off and puts
-// its own in its place; see EMSP/Tickets on the server.
+// it - a COSE_Sign (RFC 9052, tag 98) signed twice, once with the ticket's own
+// key to show it is held, once with one of the driver's account keys to show
+// whose it is. The EMSP takes the second signature off and puts its own in its
+// place; see EMSP/Tickets on the server.
+//
+// Each key signs with its own algorithm: the composite of ML-DSA-44 and
+// Ed25519 (-58, see composite.ts) where the EMSP accepts it - by default the
+// only one it does - or ES256 on P-256, of the keys made before.
 //
 // No DOM in here: this runs under Node as well, which is how it is tested.
 
 import { decode, encode, Tagged, type CBORMap, type CBORValue } from './cbor';
-import type { Bytes } from './pkcs';
+import { compositeSign, compositeVerify, generateCompositeKey, MLDSA44_ED25519 } from './composite';
+import type { Bytes, SigningKey } from './pkcs';
 
 const subtle = globalThis.crypto.subtle;
 
@@ -23,8 +28,19 @@ export const TICKET_CONTENT_TYPE = 'application/charging-ticket+cbor';
 /** The key identifier of a ticket's own signature: the key in the payload. */
 export const TICKET_KEY_ID: Bytes = new TextEncoder().encode('ticket');
 
-/** The version of the payload a ticket is written in: 2, with its conditions. */
-export const TICKET_VERSION = 2;
+/** The version of the payload a ticket is written in: 3, its key of any algorithm the EMSP accepts. */
+export const TICKET_VERSION = 3;
+
+/** The names of the algorithms, as the EMSP lists the ones it accepts. */
+export const ALGORITHM_NAMES: Readonly<Record<number, string>> = { [MLDSA44_ED25519]: 'ML-DSA-44-Ed25519', [ES256]: 'ES256' };
+
+/**
+ * A ticket's key pair: of the composite, or on P-256 - the private half of
+ * either kept to be handed to the driver.
+ */
+export type TicketKey =
+    | { alg: -7;   privateKey: CryptoKey;  publicKey: CryptoKey }
+    | { alg: -58;  privateKey: Bytes;      publicKey: Bytes };
 
 
 /**
@@ -49,14 +65,16 @@ export interface TicketSpec {
     id:           Bytes;
     /** The EMSP it is good with, as its party: "DE*GDF". */
     emsp:         string;
-    /** The ticket's public key. */
-    publicKey:    CryptoKey;
+    /** The ticket's public key: on P-256, or of the composite as its 1344 bytes. */
+    publicKey:    CryptoKey | Bytes;
     notBefore:    Date;
     notAfter:     Date;
     maxKW?:       number;
     maxMinutes?:  number;
     maxKWh?:      number;
     conditions?:  TicketConditions;
+    /** The version to write: TICKET_VERSION, unless a key on P-256 is to be written as version 2 was. */
+    version?:     number;
 }
 
 /** One signature of a COSE_Sign, as it came. */
@@ -80,6 +98,26 @@ export function generateTicketKey(): Promise<CryptoKeyPair> {
     return subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, [ 'sign', 'verify' ]);
 }
 
+/**
+ * A fresh key pair for one ticket, of the first algorithm the EMSP accepts
+ * that this page knows: the composite where it is among them, a key on P-256
+ * otherwise.
+ */
+export async function newTicketKey(algorithms: readonly string[]): Promise<TicketKey> {
+
+    if (algorithms.includes(ALGORITHM_NAMES[MLDSA44_ED25519]!)) {
+        const pair = generateCompositeKey();
+        return { alg: -58, privateKey: pair.privateKey, publicKey: pair.publicKey };
+    }
+
+    if (!algorithms.includes(ALGORITHM_NAMES[ES256]!))
+        throw new Error(`The EMSP accepts keys of ${algorithms.join(', ')}, and this page makes keys of ML-DSA-44-Ed25519 and of ES256.`);
+
+    const pair = await generateTicketKey();
+    return { alg: -7, privateKey: pair.privateKey, publicKey: pair.publicKey };
+
+}
+
 /** Sixteen random bytes: a ticket's id. */
 export function newTicketId(): Bytes {
     return globalThis.crypto.getRandomValues(new Uint8Array(16));
@@ -88,18 +126,28 @@ export function newTicketId(): Bytes {
 /** The payload of a ticket, as deterministic CBOR. */
 export async function ticketPayload(spec: TicketSpec): Promise<Bytes> {
 
-    const jwk     = await subtle.exportKey('jwk', spec.publicKey);
+    let key: CBORMap;
 
-    const key: CBORMap = new Map<number | string, CBORValue>([
-        [  1, 2 ],                          // kty: EC2
-        [ -1, 1 ],                          // crv: P-256
-        [ -2, fromBase64URL(jwk.x!) ],
-        [ -3, fromBase64URL(jwk.y!) ]
-    ]);
+    if (spec.publicKey instanceof Uint8Array)
+        key = new Map<number | string, CBORValue>([
+                  [  1, 7 ],                // kty: AKP
+                  [  3, MLDSA44_ED25519 ],  // alg: ML-DSA-44-Ed25519
+                  [ -1, spec.publicKey ]    // pub
+              ]);
+
+    else {
+        const jwk = await subtle.exportKey('jwk', spec.publicKey);
+        key = new Map<number | string, CBORValue>([
+                  [  1, 2 ],                // kty: EC2
+                  [ -1, 1 ],                // crv: P-256
+                  [ -2, fromBase64URL(jwk.x!) ],
+                  [ -3, fromBase64URL(jwk.y!) ]
+              ]);
+    }
 
     const payload: CBORMap = new Map<number | string, CBORValue>([
         [ 'typ',  'ChargingTicket' ],
-        [ 'v',    TICKET_VERSION ],
+        [ 'v',    spec.version ?? TICKET_VERSION ],
         [ 'id',   spec.id ],
         [ 'emsp', spec.emsp ],
         [ 'key',  key ],
@@ -136,8 +184,8 @@ export async function ticketPayload(spec: TicketSpec): Promise<Bytes> {
  * an account key, named by the SHA-256 of its certificate.
  */
 export async function ticketRequest(payload:       Bytes,
-                                    ticketKey:     CryptoKey,
-                                    accountKey:    CryptoKey,
+                                    ticketKey:     CryptoKey | SigningKey,
+                                    accountKey:    CryptoKey | SigningKey,
                                     accountKeyId:  Bytes): Promise<Bytes> {
 
     const body = encode(new Map<number | string, CBORValue>([ [ 3, TICKET_CONTENT_TYPE ] ]));
@@ -154,11 +202,16 @@ export async function ticketRequest(payload:       Bytes,
 
 }
 
-/** One ES256 COSE_Signature over a body and its payload. */
-async function sign(key: CryptoKey, kid: Bytes, body: Bytes, payload: Bytes): Promise<CBORValue> {
+/** One COSE_Signature over a body and its payload, of the algorithm of the key: a bare CryptoKey is one on P-256. */
+export async function sign(key: CryptoKey | SigningKey, kid: Bytes, body: Bytes, payload: Bytes): Promise<CBORValue> {
 
-    const header = encode(new Map<number | string, CBORValue>([ [ 1, ES256 ], [ 4, kid ] ]));
-    const value  = new Uint8Array(await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, toBeSigned(body, header, payload)));
+    const signing  = key instanceof CryptoKey ? { alg: -7 as const, privateKey: key } : key;
+    const header   = encode(new Map<number | string, CBORValue>([ [ 1, signing.alg ], [ 4, kid ] ]));
+    const data     = toBeSigned(body, header, payload);
+
+    const value    = signing.alg === MLDSA44_ED25519
+                         ? compositeSign(signing.privateKey, data)
+                         : new Uint8Array(await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, signing.privateKey, data));
 
     return [ header, new Map(), value ];
 
@@ -207,14 +260,22 @@ export function decodeSign(bytes: Bytes): SignMessage {
 
 }
 
-/** Whether a signature of a COSE_Sign is ES256 by the given public key. */
-export async function verifies(key: CryptoKey, message: SignMessage, signature: Signature): Promise<boolean> {
+/**
+ * Whether a signature of a COSE_Sign is by the given public key, in the
+ * algorithm of that key: ES256 for a key on P-256, ML-DSA-44-Ed25519 for the
+ * 1344 bytes of a composite one. A signature that names another is not.
+ */
+export async function verifies(key: CryptoKey | Bytes, message: SignMessage, signature: Signature): Promise<boolean> {
+
+    const data = toBeSigned(message.protected, signature.protected, message.payload);
+
+    if (key instanceof Uint8Array)
+        return signature.alg === MLDSA44_ED25519 && compositeVerify(key, data, signature.value);
 
     if (signature.alg !== ES256)
         return false;
 
-    return subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, signature.value,
-                         toBeSigned(message.protected, signature.protected, message.payload));
+    return subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, signature.value, data);
 
 }
 

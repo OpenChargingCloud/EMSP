@@ -500,8 +500,8 @@ namespace cloud.charging.open.EMSP
                 return false;
             }
 
-            if (!message.Signatures.Any(signature => ChargingTicket.KeyIdOf(signature)?.SequenceEqual(TicketIssuer.KeyId) == true &&
-                                                     ChargingTicket.Verifies(TicketIssuer.COSEPublicKey, message, signature)))
+            if (!message.Signatures.Any(signature => TicketIssuers.Any(issuer => ChargingTicket.KeyIdOf(signature)?.SequenceEqual(issuer.KeyId) == true &&
+                                                                                 ChargingTicket.Verifies(issuer.COSEPublicKey, message, signature, issuer.Algorithm))))
             {
                 Error = "The ticket is not signed by this EMSP's ticket issuer.";
                 return false;

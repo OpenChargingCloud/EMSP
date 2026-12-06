@@ -1,7 +1,7 @@
 /**
  * A ticket request as the browser makes one: a COSE_Sign tagged 98, its
  * payload the ticket - its id, the EMSP, its key as a COSE_Key, from when
- * until when, its limits and conditions, in version 2 - and two ES256
+ * until when, its limits and conditions, in version 3 - and two ES256
  * signatures over it, the ticket key's
  * named "ticket" and the account key's named by its certificate, each
  * verified here with WebCrypto as the EMSP verifies them. And a key file
@@ -16,6 +16,7 @@ import { createHash }        from 'node:crypto';
 import { decode, type CBORMap } from './cbor.ts';
 import { decodeSign, generateTicketKey, newTicketId, TICKET_KEY_ID, ticketPayload, ticketRequest, verifies, type TicketConditions } from './cose.ts';
 import { encryptedPrivateKeyPEM, openEncryptedPrivateKey } from './pkcs.ts';
+import { compositeKeyPair } from './composite.ts';
 
 const subtle = globalThis.crypto.subtle;
 
@@ -44,7 +45,7 @@ describe('a ticket request', () => {
         assert.equal(request[0], 0xd8);
         assert.equal(request[1], 98, 'not tagged as a COSE_Sign');
         assert.equal(ticket.get('typ'),  'ChargingTicket');
-        assert.equal(ticket.get('v'),    2);
+        assert.equal(ticket.get('v'),    3);
         assert.deepEqual(ticket.get('id'), id);
         assert.equal(ticket.get('emsp'), 'DE*GDF');
         assert.equal(ticket.get('nbf'),  Date.parse('2026-10-09T10:00:00Z') / 1000);
@@ -142,6 +143,7 @@ describe('the test vectors of the ticket format', () => {
                                   publicKey,
                                   notBefore:  new Date('2027-01-01T00:00:00Z'),
                                   notAfter:   new Date('2027-01-08T00:00:00Z'),
+                                  version:    2,
                                   ...(vector.maxKW      !== undefined ? { maxKW:      vector.maxKW }      : {}),
                                   ...(vector.maxKWh     !== undefined ? { maxKWh:     vector.maxKWh }     : {}),
                                   ...(vector.maxMinutes !== undefined ? { maxMinutes: vector.maxMinutes } : {}),
@@ -152,6 +154,32 @@ describe('the test vectors of the ticket format', () => {
             assert.equal(createHash('sha256').update(payload).digest('hex').toUpperCase(), vector.sha256);
 
         });
+
+    it('are written byte for byte: version 3, of the composite key of 64 zero bytes', async () => {
+
+        const key      = compositeKeyPair(new Uint8Array(64)).publicKey;
+        const third    = vectors[2]!;
+        const payload  = await ticketPayload({
+                             id:         Uint8Array.from({ length: 16 }, (_, i) => i),
+                             emsp:       'DE*GDF',
+                             publicKey:  key,
+                             notBefore:  new Date('2027-01-01T00:00:00Z'),
+                             notAfter:   new Date('2027-01-08T00:00:00Z'),
+                             maxKW:      11.5,
+                             maxKWh:     20,
+                             maxMinutes: 120,
+                             conditions: third.conditions!
+                         });
+        const hex      = Buffer.from(payload).toString('hex').toUpperCase();
+
+        assert.equal(createHash('sha256').update(key).digest('hex').toUpperCase(), 'B930F85DD9BE4A043A2886286E6DEC21CBDD88F8E9D9AA57075F2B7C8C08AD32');
+        assert.equal(payload.length, 1544);
+        assert.ok(hex.startsWith('A961760362696450000102030405060708090A0B0C0D0E0F636578701A6B402700636B6579A3010703383920590540' +
+                                 Buffer.from(key).toString('hex').toUpperCase()));
+        assert.ok(hex.endsWith(third.hex.slice(third.hex.indexOf('636E6266'))));
+        assert.equal(createHash('sha256').update(payload).digest('hex').toUpperCase(), '421C802B2D93F9D47388BC15648F350CD2490BEC0FD54FD892410030369B64D3');
+
+    });
 
 });
 

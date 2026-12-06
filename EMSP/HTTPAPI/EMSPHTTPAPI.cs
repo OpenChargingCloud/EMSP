@@ -103,6 +103,7 @@ namespace cloud.charging.open.EMSP
             // A driver's account keys and the charging tickets signed with
             // them; see EMSPHTTPAPI.Tickets.cs.
             RegisterTicketRoutes();
+            RegisterKeyLoginRoutes();
 
             // The CPOs that connect over a WebSocket or SSH: their
             // connections and logins; see EMSPHTTPAPI.OCPIServer.cs.
