@@ -225,7 +225,7 @@ namespace cloud.charging.open.EMSP.OCPI
             emspAPI.OnRemoteTariffChanged            += tariff   => { LogReceived("tariff",               tariff.  Id.ToString(), tariff.  CountryCode, tariff.  PartyId, "changed"); return Task.CompletedTask; };
             emspAPI.OnRemoteSessionAdded             += session  => { LogReceived("charging session",     session. Id.ToString(), session. CountryCode, session. PartyId, "added");   return Task.CompletedTask; };
             emspAPI.OnRemoteSessionChanged           += session  => { LogReceived("charging session",     session. Id.ToString(), session. CountryCode, session. PartyId, "changed"); return Task.CompletedTask; };
-            emspAPI.OnRemoteChargeDetailRecordAdded  += cdr      => { LogReceived("charge detail record", cdr.     Id.ToString(), cdr.     CountryCode, cdr.     PartyId, "added");   return Task.CompletedTask; };
+            emspAPI.OnRemoteChargeDetailRecordAdded  += cdr      => { LogReceived("charge detail record", cdr.     Id.ToString(), cdr.     CountryCode, cdr.     PartyId, "added");   return EMSP.TicketCDRAddedAsync(WithVersion(cdr.ToJSON())); };
 
             #endregion
 

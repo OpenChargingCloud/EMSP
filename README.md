@@ -715,6 +715,24 @@ limits; where it says nothing, the ticket limits:
 }
 ```
 
+A ticket **started on twice** - at two stations offline, both before they
+learned of the other - had its key copied: the app never does that. This
+EMSP pays both charges, as the ticket promised, and takes back every open
+ticket of the account, the one used twice among them, so that the next
+status list names them. It learns of it from two CDRs whose token is the
+ticket's id - all 32 hex digits, in either case, or the first 20 that OCPP
+1.6 has room for -, or earlier, from a CSMS that saw the ticket in the
+transactions of two of its stations:
+
+- `POST /api/v1/tickets/doubleUses` with `{"ticketId", "emsp", "uses": [two
+  or more, each as the CSMS says it]}`, sent by a charge point operator with
+  the OCPI token this EMSP gave it, as it is or in Base64. A report of the
+  same ticket again, as a third use comes in, takes back what was issued
+  since.
+- `GET /api/v1/tickets/doubleUses`: what this EMSP learned of, and what it
+  took back for it - for whoever manages everybody's tickets. It is kept in
+  `doubleUses/doubleUses.jsonl` beside the tickets.
+
 The holder of a ticket **starts and stops** a charge with it through this
 EMSP:
 

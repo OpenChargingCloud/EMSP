@@ -528,6 +528,158 @@ namespace cloud.charging.open.EMSP.Tests
 
         #endregion
 
+        #region TwoCDRsOfOneTicketTakeBackTheAccountsTickets(Version)
+
+        /// <summary>
+        /// A ticket started on twice at stations offline: the first CDR naming
+        /// its id changes nothing; the second - here with the first 20
+        /// characters of the id alone, as OCPP 1.6 carries it - takes back
+        /// every open ticket of the account, and says why.
+        /// </summary>
+        [TestCase("2.2.1")]
+        [TestCase("2.3.0")]
+        public async Task TwoCDRsOfOneTicketTakeBackTheAccountsTickets(String Version)
+        {
+
+            await using var cpo       = await StubCPO.Start(Version);
+            using var partner         = await PeeredWith(cpo, Version);
+
+            using var alice           = await SignedUp("alice");
+            var (firstKey,  _, first)   = await IssuedTicket(alice);
+            var (secondKey, _, second)  = await IssuedTicket(alice);
+            using var __              = firstKey;
+            using var ___             = secondKey;
+
+            await PostCDR(partner, Version, "CDR-1", "S-1", first.ToLowerInvariant(), "R-1");
+
+            Assert.Multiple(() => {
+                Assert.That(EMSP.IssuedTickets.TryGet(first,  out var one) && !one.IsRevoked,  Is.True, "taken back for one use");
+                Assert.That(EMSP.TicketDoubleUses.All,                                         Is.Empty);
+            });
+
+            await PostCDR(partner, Version, "CDR-2", "S-2", first[..20].ToLowerInvariant(), "R-2");
+
+            using var admin           = await SignedIn();
+            var doubleUses            = (await GetJSON(admin, "/api/v1/tickets/doubleUses"))["doubleUses"] as JArray;
+            var doubleUse             = doubleUses?.FirstOrDefault() as JObject;
+
+            Assert.Multiple(() => {
+                Assert.That(EMSP.IssuedTickets.TryGet(first,  out var one) && one.IsRevoked,   Is.True, "the ticket used twice");
+                Assert.That(EMSP.IssuedTickets.TryGet(second, out var two) && two.IsRevoked,   Is.True, "the account's other ticket");
+                Assert.That(two!.RevokedBy,                                                    Is.EqualTo(EMSP.DoubleUseRevoker));
+                Assert.That(doubleUses,                                                        Has.Count.EqualTo(1));
+                Assert.That(doubleUse?.Value<String>("ticketId"),                              Is.EqualTo(first));
+                Assert.That(doubleUse?.Value<String>("source"),                                Is.EqualTo("cdr"));
+                Assert.That(doubleUse?["revoked"]?.Values<String>(),                           Is.EquivalentTo(new[] { first, second }));
+                Assert.That(doubleUse?["uses"]?.Select(use => use.Value<String>("cdr")),       Is.EquivalentTo(new[] { "CDR-1", "CDR-2" }));
+            });
+
+        }
+
+        #endregion
+
+        #region ACSMSReportTakesBackTheAccountsTickets()
+
+        /// <summary>
+        /// A CSMS that saw a ticket at two of its stations says so through its
+        /// CPO, with the OCPI token this EMSP gave it - before any CDR: every
+        /// open ticket of the account is taken back.
+        /// </summary>
+        [Test]
+        public async Task ACSMSReportTakesBackTheAccountsTickets()
+        {
+
+            await using var cpo       = await StubCPO.Start("2.2.1");
+            using var partner         = await PeeredWith(cpo, "2.2.1");
+
+            using var alice           = await SignedUp("alice");
+            var (firstKey,  _, first)   = await IssuedTicket(alice);
+            var (secondKey, _, second)  = await IssuedTicket(alice);
+            using var __              = firstKey;
+            using var ___             = secondKey;
+
+            var answer                = await partner.PostAsync("/api/v1/tickets/doubleUses", JSONBody(Report(first.ToLowerInvariant())));
+            var body                  = JObject.Parse(await answer.Content.ReadAsStringAsync());
+
+            Assert.Multiple(() => {
+                Assert.That(answer.StatusCode,                                                 Is.EqualTo(HttpStatusCode.OK), body.ToString());
+                Assert.That(body.Value<Int32>("revoked"),                                      Is.EqualTo(2));
+                Assert.That(EMSP.IssuedTickets.TryGet(first,  out var one) && one.IsRevoked,   Is.True, "the ticket used twice");
+                Assert.That(EMSP.IssuedTickets.TryGet(second, out var two) && two.IsRevoked,   Is.True, "the account's other ticket");
+                Assert.That(EMSP.TicketDoubleUses.All.Single().Source,                         Is.EqualTo("csms"));
+                Assert.That(EMSP.TicketDoubleUses.All.Single().Partner,                        Does.Contain("GEF"));
+            });
+
+        }
+
+        #endregion
+
+        #region AReportOfADoubleUseIsRefused(How, Expected)
+
+        [TestCase("without a token",    HttpStatusCode.Unauthorized)]
+        [TestCase("with another token", HttpStatusCode.Unauthorized)]
+        [TestCase("of one use",         HttpStatusCode.BadRequest)]
+        [TestCase("of another EMSP",    HttpStatusCode.BadRequest)]
+        [TestCase("of no ticket",       HttpStatusCode.NotFound)]
+        public async Task AReportOfADoubleUseIsRefused(String How, HttpStatusCode Expected)
+        {
+
+            await using var cpo       = await StubCPO.Start("2.2.1");
+            using var partner         = await PeeredWith(cpo, "2.2.1");
+
+            using var alice           = await SignedUp("alice");
+            var (key, _, id)          = await IssuedTicket(alice);
+            using var __              = key;
+
+            using var sender          = How switch {
+                                            "without a token"     => Anonymous(),
+                                            "with another token"  => PartnerOn("2.2.1", "a token this EMSP never gave"),
+                                            _                     => null
+                                        };
+
+            var report                = How switch {
+                                            "of one use"       => Report(id, Uses: 1),
+                                            "of another EMSP"  => Report(id, EMSP: "DE*XYZ"),
+                                            "of no ticket"     => Report(Convert.ToHexString(RandomNumberGenerator.GetBytes(16))),
+                                            _                  => Report(id)
+                                        };
+
+            var answer                = await (sender ?? partner).PostAsync("/api/v1/tickets/doubleUses", JSONBody(report));
+
+            Assert.Multiple(() => {
+                Assert.That(answer.StatusCode,                                                 Is.EqualTo(Expected));
+                Assert.That(EMSP.IssuedTickets.TryGet(id, out var ticket) && !ticket.IsRevoked, Is.True, "taken back on a report refused");
+                Assert.That(EMSP.TicketDoubleUses.All,                                         Is.Empty);
+            });
+
+        }
+
+        #endregion
+
+        #region (private static) Report(TicketId, EMSP = "DE*GDF", Uses = 2)
+
+        /// <summary>A CSMS's report of a double use, as it sends it.</summary>
+        private static JProperty[] Report(String  TicketId,
+                                          String  EMSP  = "DE*GDF",
+                                          Int32   Uses  = 2)
+
+            => [
+                   new JProperty("ticketId",  TicketId),
+                   new JProperty("emsp",      EMSP),
+                   new JProperty("uses",      new JArray(Enumerable.Range(1, Uses).Select(use => new JObject(
+                                                  new JProperty("countryCode",    "DE"),
+                                                  new JProperty("partyId",        "GEF"),
+                                                  new JProperty("locationId",     Location),
+                                                  new JProperty("evseUId",        $"E{use}"),
+                                                  new JProperty("stationId",      $"CS{use}"),
+                                                  new JProperty("transactionId",  $"TX-{use}"),
+                                                  new JProperty("start",          DateTimeOffset.UtcNow.AddMinutes(-use).ToString("o"))
+                                              ))))
+               ];
+
+        #endregion
+
+
         #region (private) PeeredWith(CPO, Version)
 
         /// <summary>

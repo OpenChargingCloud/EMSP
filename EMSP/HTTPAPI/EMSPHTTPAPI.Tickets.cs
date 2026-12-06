@@ -63,6 +63,8 @@ namespace cloud.charging.open.EMSP
             AddHandler(HTTPPath.Root + "v1/tickets/revoked",            GetRevokedTickets,  HTTPMethod.GET);
             AddHandler(HTTPPath.Root + "v1/tickets/status",             GetTicketStatus,    HTTPMethod.GET);
             AddHandler(HTTPPath.Root + "v1/tickets/issuers",            GetTicketIssuers,   HTTPMethod.GET);
+            AddHandler(HTTPPath.Root + "v1/tickets/doubleUses",         GetDoubleUses,      HTTPMethod.GET);
+            AddHandler(HTTPPath.Root + "v1/tickets/doubleUses",         PostDoubleUse,      HTTPMethod.POST);
             AddHandler(HTTPPath.Root + "v1/tickets/{id}",               GetTicket,          HTTPMethod.GET);
             AddHandler(HTTPPath.Root + "v1/tickets/{id}/start",         PostTicketStart,    HTTPMethod.POST);
             AddHandler(HTTPPath.Root + "v1/tickets/{id}/stop",          PostTicketStop,     HTTPMethod.POST);
@@ -515,6 +517,50 @@ namespace cloud.charging.open.EMSP
         private Task<HTTPResponse> GetTicketIssuers(HTTPRequest Request)
 
             => Task.FromResult(JSONResponse(Request, HTTPStatusCode.OK, EMSP.TicketIssuersJSON()));
+
+        #endregion
+
+        #region (private) GetDoubleUses(Request) / PostDoubleUse(Request)
+
+        /// <summary>
+        /// GET /api/v1/tickets/doubleUses: the tickets started on twice that
+        /// this EMSP learned of, and what it took back for them - for whoever
+        /// may manage everybody's tickets.
+        /// </summary>
+        private Task<HTTPResponse> GetDoubleUses(HTTPRequest Request)
+        {
+
+            if (!TryAuthorize(Request, Permission.Edit(EMSPAccess.Tickets), false, out _, out var refused))
+                return Task.FromResult(refused);
+
+            return Task.FromResult(JSONResponse(Request, HTTPStatusCode.OK, EMSP.TicketDoubleUsesJSON()));
+
+        }
+
+        /// <summary>
+        /// POST /api/v1/tickets/doubleUses: a charge point operator - its CSMS -
+        /// reporting a ticket it saw in the transactions of two of its
+        /// stations, with the OCPI token this EMSP gave it, as it is or in
+        /// Base64: {"ticketId", "emsp", "uses": [ ... ]}. Every open ticket of
+        /// the account is taken back; a report of the same ticket again, as
+        /// a third use comes in, takes back what was issued since.
+        /// </summary>
+        private async Task<HTTPResponse> PostDoubleUse(HTTPRequest Request)
+        {
+
+            if (EMSP.PartnerOfOCPIToken(Request.Authorization) is not OCPI.RemotePartySummary partner)
+                return ErrorJSON(Request, HTTPStatusCode.Unauthorized, "A double use is reported by a charge point operator, with the OCPI token this EMSP gave it.");
+
+            if (!TryParseJSONObject(Request, out var json, out var errorResponse))
+                return errorResponse;
+
+            var (status, answer) = await EMSP.ReportTicketDoubleUseAsync(json, partner.Id.ToString());
+
+            return status == HTTPStatusCode.OK
+                       ? JSONResponse(Request, status, answer)
+                       : ErrorJSON   (Request, status, answer.Value<String>("description") ?? "");
+
+        }
 
         #endregion
 

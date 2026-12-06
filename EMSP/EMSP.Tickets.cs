@@ -180,6 +180,9 @@ namespace cloud.charging.open.EMSP
 
             IssuedTickets        = new IssuedTicketRegistry(Path.Combine(PKIDirectory, TicketsDirectoryName, "issued"));
 
+            // The tickets started on twice: see EMSP.TicketDoubleUses.cs.
+            TicketDoubleUses     = new TicketDoubleUseLog  (Path.Combine(PKIDirectory, TicketsDirectoryName, "doubleUses"));
+
             // The starts with the tickets: see EMSP.TicketStarts.cs.
             BuildTicketStarts();
 
@@ -649,17 +652,26 @@ namespace cloud.charging.open.EMSP
         /// the tokens of the starts made with it are blocked, and it is on the
         /// list of the tickets taken back that a charge point operator reads.
         /// </summary>
+        public Task<OCPIOperationResult> RevokeTicketAsync(String  Id,
+                                                           IUser   By)
+
+            => RevokeTicketAsync(Id, By.Id.ToString());
+
+        /// <summary>
+        /// The same, taken back by the given user's id - or by this EMSP
+        /// itself, saying why: "doubleUse".
+        /// </summary>
         public async Task<OCPIOperationResult> RevokeTicketAsync(String  Id,
-                                                                 IUser   By)
+                                                                 String  By)
         {
 
             var now = TimeProvider.GetUtcNow();
 
-            if (!IssuedTickets.TryRevoke(Id, By.Id.ToString(), now, out var revoked, out var error, out var notSaved))
+            if (!IssuedTickets.TryRevoke(Id, By, now, out var revoked, out var error, out var notSaved))
             {
 
                 if (notSaved)
-                    Log.Error($"'{By.Id}' took the ticket {Id} back, and that could not be written down, so it is still good: {error}", "tickets");
+                    Log.Error($"'{By}' took the ticket {Id} back, and that could not be written down, so it is still good: {error}", "tickets");
 
                 return notSaved
                            ? OCPIOperationResult.Failed($"The ticket {Id} was not taken back and is still good: this EMSP could not write that down.", NotSaved: true)
@@ -678,7 +690,7 @@ namespace cloud.charging.open.EMSP
                 ended++;
             }
 
-            Log.Notice($"'{By.Id}' took the ticket {revoked.Id} of '{revoked.Owner}' back{(ended > 0 ? $"; the token(s) of {ended} start(s) with it are blocked" : "")}.", "tickets");
+            Log.Notice($"'{By}' took the ticket {revoked.Id} of '{revoked.Owner}' back{(ended > 0 ? $"; the token(s) of {ended} start(s) with it are blocked" : "")}.", "tickets");
 
             return OCPIOperationResult.Ok("The ticket was taken back: no start is made with it any more.");
 
