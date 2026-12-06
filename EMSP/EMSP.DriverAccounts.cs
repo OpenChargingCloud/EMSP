@@ -24,6 +24,8 @@ using org.GraphDefined.Vanaheimr.Hermod.HTTP;
 
 using cloud.charging.open.EMSP.Configuration;
 using cloud.charging.open.EMSP.Drivers;
+
+using TicketLimits = cloud.charging.open.EMSP.Drivers.TicketLimits;
 using cloud.charging.open.EMSP.OCPI;
 
 using cloud.charging.open.protocols.WWCP.Node;
