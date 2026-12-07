@@ -528,17 +528,19 @@ namespace cloud.charging.open.EMSP.Tests
 
         #endregion
 
-        #region TwoCDRsOfOneTicketTakeBackTheAccountsTickets(Version)
+        #region TwoCDRsOfOneTicketTakeBackTheAccountsTickets(Version, Second)
 
         /// <summary>
         /// A ticket started on twice at stations offline: the first CDR naming
-        /// its id changes nothing; the second - here with the first 20
-        /// characters of the id alone, as OCPP 1.6 carries it - takes back
-        /// every open ticket of the account, and says why.
+        /// its id changes nothing; the second - here with the idTag of OCPP 1.6,
+        /// this EMSP and the id, or the first 20 characters of the id alone -
+        /// takes back every open ticket of the account, and says why.
         /// </summary>
-        [TestCase("2.2.1")]
-        [TestCase("2.3.0")]
-        public async Task TwoCDRsOfOneTicketTakeBackTheAccountsTickets(String Version)
+        [TestCase("2.2.1", "idTag")]
+        [TestCase("2.3.0", "idTag")]
+        [TestCase("2.2.1", "short")]
+        [TestCase("2.3.0", "short")]
+        public async Task TwoCDRsOfOneTicketTakeBackTheAccountsTickets(String Version, String Second)
         {
 
             await using var cpo       = await StubCPO.Start(Version);
@@ -557,7 +559,7 @@ namespace cloud.charging.open.EMSP.Tests
                 Assert.That(EMSP.TicketDoubleUses.All,                                         Is.Empty);
             });
 
-            await PostCDR(partner, Version, "CDR-2", "S-2", first[..20].ToLowerInvariant(), "R-2");
+            await PostCDR(partner, Version, "CDR-2", "S-2", Second == "idTag" ? $"DE*GDF*{first.ToLowerInvariant()}" : first[..20].ToLowerInvariant(), "R-2");
 
             using var admin           = await SignedIn();
             var doubleUses            = (await GetJSON(admin, "/api/v1/tickets/doubleUses"))["doubleUses"] as JArray;
@@ -578,15 +580,49 @@ namespace cloud.charging.open.EMSP.Tests
 
         #endregion
 
-        #region ACSMSReportTakesBackTheAccountsTickets()
+        #region TheIdTagOfAnotherEMSPIsNoTicketOfThisOne()
+
+        /// <summary>
+        /// The idTag of OCPP 1.6 names its EMSP: the same 32 characters after
+        /// another EMSP's party are that EMSP's ticket, not this one's - two
+        /// CDRs, the second with "DE*XYZ*" and the id, take nothing back.
+        /// </summary>
+        [Test]
+        public async Task TheIdTagOfAnotherEMSPIsNoTicketOfThisOne()
+        {
+
+            await using var cpo       = await StubCPO.Start("2.2.1");
+            using var partner         = await PeeredWith(cpo, "2.2.1");
+
+            using var alice           = await SignedUp("alice");
+            var (key, _, id)          = await IssuedTicket(alice);
+            using var __              = key;
+
+            await PostCDR(partner, "2.2.1", "CDR-1", "S-1", $"DE*GDF*{id.ToLowerInvariant()}", "R-1");
+            await PostCDR(partner, "2.2.1", "CDR-2", "S-2", $"DE*XYZ*{id.ToLowerInvariant()}", "R-2");
+
+            Assert.Multiple(() => {
+                Assert.That(EMSP.TicketOfIdentifier($"DE*GDF*{id.ToLowerInvariant()}")?.Id,  Is.EqualTo(id));
+                Assert.That(EMSP.TicketOfIdentifier($"DE*XYZ*{id.ToLowerInvariant()}"),      Is.Null);
+                Assert.That(EMSP.IssuedTickets.TryGet(id, out var ticket) && !ticket.IsRevoked, Is.True, "taken back for another EMSP's ticket");
+                Assert.That(EMSP.TicketDoubleUses.All,                                         Is.Empty);
+            });
+
+        }
+
+        #endregion
+
+        #region ACSMSReportTakesBackTheAccountsTickets(Form)
 
         /// <summary>
         /// A CSMS that saw a ticket at two of its stations says so through its
         /// CPO, with the OCPI token this EMSP gave it - before any CDR: every
-        /// open ticket of the account is taken back.
+        /// open ticket of the account is taken back. The report names the ticket
+        /// by its id, or by the idTag of OCPP 1.6.
         /// </summary>
-        [Test]
-        public async Task ACSMSReportTakesBackTheAccountsTickets()
+        [TestCase("id")]
+        [TestCase("idTag")]
+        public async Task ACSMSReportTakesBackTheAccountsTickets(String Form)
         {
 
             await using var cpo       = await StubCPO.Start("2.2.1");
@@ -598,7 +634,7 @@ namespace cloud.charging.open.EMSP.Tests
             using var __              = firstKey;
             using var ___             = secondKey;
 
-            var answer                = await partner.PostAsync("/api/v1/tickets/doubleUses", JSONBody(Report(first.ToLowerInvariant())));
+            var answer                = await partner.PostAsync("/api/v1/tickets/doubleUses", JSONBody(Report(Form == "idTag" ? $"DE*GDF*{first.ToLowerInvariant()}" : first.ToLowerInvariant())));
             var body                  = JObject.Parse(await answer.Content.ReadAsStringAsync());
 
             Assert.Multiple(() => {

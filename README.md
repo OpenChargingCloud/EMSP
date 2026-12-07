@@ -720,9 +720,11 @@ learned of the other - had its key copied: the app never does that. This
 EMSP pays both charges, as the ticket promised, and takes back every open
 ticket of the account, the one used twice among them, so that the next
 status list names them. It learns of it from two CDRs whose token is the
-ticket's id - all 32 hex digits, in either case, or the first 20 that OCPP
-1.6 has room for -, or earlier, from a CSMS that saw the ticket in the
-transactions of two of its stations:
+ticket's id - all 32 hex digits, in either case; or the idTag of OCPP 1.6,
+this EMSP's party and the id (`DE*GDF*3f2a…`, 39 characters, wider than
+1.6's CiString20 on purpose); or the first 20 hex digits alone, which a
+station of 1.6 may still send -, or earlier, from a CSMS that saw the ticket
+in the transactions of two of its stations:
 
 - `POST /api/v1/tickets/doubleUses` with `{"ticketId", "emsp", "uses": [two
   or more, each as the CSMS says it]}`, sent by a charge point operator with

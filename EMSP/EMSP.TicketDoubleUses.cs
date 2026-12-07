@@ -65,17 +65,41 @@ namespace cloud.charging.open.EMSP
         #endregion
 
 
+        #region (private) TicketIdOf(Identifier)
+
+        /// <summary>
+        /// A token as a ticket's id is compared: normalized, and without this
+        /// EMSP's party where a station of OCPP 1.6 put it before the id -
+        /// "DE*GDF*" and all 32 characters of the id, the idTag of a ticket
+        /// under 1.6 (whitepaper ChargingTickets, section 10.8). The idTag of
+        /// a ticket of another EMSP stays as it is, and names no ticket here.
+        /// </summary>
+        private String TicketIdOf(String Identifier)
+        {
+
+            var id     = Normalized(Identifier);
+            var party  = Normalized(TicketParty);
+
+            return id.Length == party.Length + 32 && id.StartsWith(party, StringComparison.Ordinal)
+                       ? id[party.Length..]
+                       : id;
+
+        }
+
+        #endregion
+
         #region TicketOfIdentifier(Identifier)
 
         /// <summary>
         /// The ticket a token of a start offline names: its full id, in either
-        /// case - or the first 20 characters of it, as OCPP 1.6 carries it,
-        /// where they are the start of the id of exactly one ticket.
+        /// case, with this EMSP's party before it or without - or the first 20
+        /// characters of it, as a station of OCPP 1.6 may still carry it, where
+        /// they are the start of the id of exactly one ticket.
         /// </summary>
         public IssuedTicket? TicketOfIdentifier(String Identifier)
         {
 
-            var id = Normalized(Identifier);
+            var id = TicketIdOf(Identifier);
 
             if (!TicketIdPattern.IsMatch(id))
                 return null;
@@ -195,8 +219,8 @@ namespace cloud.charging.open.EMSP
         {
 
             if (Report.Value<String>("ticketId") is not { Length: > 0 } ticketId ||
-                !TicketIdPattern.IsMatch(Normalized(ticketId)))
-                return (HTTPStatusCode.BadRequest, Error("A report of a double use names its ticket: \"ticketId\", its id in hex - all 32 characters, or the first 20."));
+                !TicketIdPattern.IsMatch(TicketIdOf(ticketId)))
+                return (HTTPStatusCode.BadRequest, Error($"A report of a double use names its ticket: \"ticketId\", its id in hex - all 32 characters, or the first 20, or the idTag \"{TicketParty}*\" and the id."));
 
             if (Report.Value<String>("emsp") is not { Length: > 0 } emsp ||
                 Normalized(emsp) != Normalized(TicketParty))
