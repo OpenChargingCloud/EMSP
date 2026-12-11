@@ -183,6 +183,9 @@ namespace cloud.charging.open.EMSP
             // The tickets started on twice: see EMSP.TicketDoubleUses.cs.
             TicketDoubleUses     = new TicketDoubleUseLog  (Path.Combine(PKIDirectory, TicketsDirectoryName, "doubleUses"));
 
+            // The roots of the CPOs, for the apps: see EMSP.OperatorRoots.cs.
+            OperatorRoots        = new OperatorRootRegistry(Path.Combine(PKIDirectory, TicketsDirectoryName, "operators"));
+
             // The starts with the tickets: see EMSP.TicketStarts.cs.
             BuildTicketStarts();
 

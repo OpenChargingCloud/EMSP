@@ -63,6 +63,10 @@ namespace cloud.charging.open.EMSP
             AddHandler(HTTPPath.Root + "v1/tickets/revoked",            GetRevokedTickets,  HTTPMethod.GET);
             AddHandler(HTTPPath.Root + "v1/tickets/status",             GetTicketStatus,    HTTPMethod.GET);
             AddHandler(HTTPPath.Root + "v1/tickets/issuers",            GetTicketIssuers,   HTTPMethod.GET);
+            AddHandler(HTTPPath.Root + "v1/tickets/operators",          GetOperatorRoots,   HTTPMethod.GET);
+            AddHandler(HTTPPath.Root + "v1/tickets/operators",          PostOperatorRoot,   HTTPMethod.POST);
+            AddHandler(HTTPPath.Root + "v1/tickets/operators/{cpo}/roots/{kid}",
+                                                                        DeleteOperatorRoot, HTTPMethod.DELETE);
             AddHandler(HTTPPath.Root + "v1/tickets/doubleUses",         GetDoubleUses,      HTTPMethod.GET);
             AddHandler(HTTPPath.Root + "v1/tickets/doubleUses",         PostDoubleUse,      HTTPMethod.POST);
             AddHandler(HTTPPath.Root + "v1/tickets/{id}",               GetTicket,          HTTPMethod.GET);
@@ -517,6 +521,99 @@ namespace cloud.charging.open.EMSP
         private Task<HTTPResponse> GetTicketIssuers(HTTPRequest Request)
 
             => Task.FromResult(JSONResponse(Request, HTTPStatusCode.OK, EMSP.TicketIssuersJSON()));
+
+        #endregion
+
+        #region (private) GetOperatorRoots(Request) / PostOperatorRoot(Request) / DeleteOperatorRoot(Request)
+
+        /// <summary>
+        /// GET /api/v1/tickets/operators: the roots of the charge point
+        /// operators this EMSP knows, by which an app proves a station's
+        /// challenge offline - {"operators": [{"cpo", "roots": [{"kid",
+        /// "subject", "notAfter", "pem"}]}]}, the roots still believed. Asked
+        /// for by the apps of this EMSP's accounts alone: the roots are public
+        /// keys, but the list tells with whom this EMSP peers. Whoever manages
+        /// the roaming partners gets those that are over as well, as "over".
+        /// </summary>
+        private Task<HTTPResponse> GetOperatorRoots(HTTPRequest Request)
+        {
+
+            if (!TryGetUser(Request, out var user, out var unauthorized))
+                return Task.FromResult(unauthorized);
+
+            var mayManage = EMSP.IsAllowed(user, [ Permission.Edit(EMSPAccess.Partners) ]);
+
+            if (!mayManage &&
+                !EMSP.IsAllowed(user, [ Permission.Run (EMSPAccess.Tickets) ]) &&
+                !EMSP.IsAllowed(user, [ Permission.Edit(EMSPAccess.Tickets) ]))
+                return Task.FromResult(RefusePermission(Request, user, [ Permission.Run(EMSPAccess.Tickets) ], null));
+
+            return Task.FromResult(JSONResponse(Request, HTTPStatusCode.OK, EMSP.OperatorRootsJSON(IncludeOver: mayManage)));
+
+        }
+
+        /// <summary>
+        /// POST /api/v1/tickets/operators with {"cpo", "pem"}: a root of a
+        /// charge point operator, one certificate of an authority in PEM -
+        /// told by whoever manages the roaming partners, as OCPI carries no
+        /// roots yet. 201 where it is new, 200 where the CPO held it already.
+        /// </summary>
+        private async Task<HTTPResponse> PostOperatorRoot(HTTPRequest Request)
+        {
+
+            if (!TryAuthorize(Request, Permission.Edit(EMSPAccess.Partners), true, out var user, out var refused))
+                return refused;
+
+            if (!TryParseJSONObject(Request, out var json, out var errorResponse))
+                return errorResponse;
+
+            var before  = EMSP.OperatorRoots.All.Count;
+            var result  = await EMSP.AddOperatorRootAsync(user, json.Value<String>("cpo"), json.Value<String>("pem"));
+
+            if (!result.Success)
+                return NotChanged(Request, result.NotSaved ? HTTPStatusCode.InternalServerError : HTTPStatusCode.BadRequest, result.Message, result.NotSaved);
+
+            return JSONResponse(Request,
+                                EMSP.OperatorRoots.All.Count > before ? HTTPStatusCode.Created : HTTPStatusCode.OK,
+                                WithMessage(result));
+
+        }
+
+        /// <summary>
+        /// DELETE /api/v1/tickets/operators/{cpo}/roots/{kid}: a root of a
+        /// charge point operator forgotten - 404 where it holds none of that
+        /// kid.
+        /// </summary>
+        private async Task<HTTPResponse> DeleteOperatorRoot(HTTPRequest Request)
+        {
+
+            if (!TryAuthorize(Request, Permission.Edit(EMSPAccess.Partners), true, out var user, out var refused))
+                return refused;
+
+            var cpo     = Request.ParsedURLParameters.Length > 0 ? Uri.UnescapeDataString(Request.ParsedURLParameters[0]) : "";
+            var kid     = Request.ParsedURLParameters.Length > 1 ? Request.ParsedURLParameters[1] : "";
+
+            var result  = await EMSP.RemoveOperatorRootAsync(user, cpo, kid);
+
+            if (!result.Success)
+                return NotChanged(Request, result.NotSaved ? HTTPStatusCode.InternalServerError : HTTPStatusCode.NotFound, result.Message, result.NotSaved);
+
+            return JSONResponse(Request, HTTPStatusCode.OK, WithMessage(result));
+
+        }
+
+        /// <summary>The data of a result, with its message first.</summary>
+        private static JObject WithMessage(OCPI.OCPIOperationResult Result)
+        {
+
+            var response = new JObject(new JProperty("message", Result.Message));
+
+            foreach (var property in Result.Data?.Properties() ?? [])
+                response[property.Name] = property.Value;
+
+            return response;
+
+        }
 
         #endregion
 

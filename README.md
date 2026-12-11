@@ -698,6 +698,25 @@ paper [Charging Tickets](https://github.com/OpenChargingTechnology/Whitepapers/t
 section 10, says the rest - what a station checks, and how a ticket reaches
 it over NFC or BLE.
 
+**The roots of the CPOs, for a phone offline.** The app proves a station's
+challenge by the root of its CPO, there and then, offline too; this EMSP
+hands out the roots of the CPOs it knows, to the apps of its accounts
+alone - they are public keys, but the list tells with whom this EMSP peers.
+An app reads them with its tickets, and again with every status list:
+
+- `GET /api/v1/tickets/operators`: `{"operators": [{"cpo": "DE*GEF",
+  "roots": [{"kid", "subject", "notAfter", "pem"}]}]}`, the `kid` the
+  SHA-256 of the certificate in hex, as the issuers' are. A root is believed
+  until its `notAfter`, and not after: those that are over are handed out no
+  longer, and whoever manages the roaming partners sees them as `"over"`.
+- `POST /api/v1/tickets/operators` with `{"cpo", "pem"}`: a root, one
+  certificate of an authority, told by whoever manages the roaming partners -
+  learned where this EMSP learns of the CPO, its OCPI peering or a roaming
+  network that attests the CPO and its keys, as OCPI carries no roots yet.
+  201 where it is new, 200 where the CPO held it already.
+- `DELETE /api/v1/tickets/operators/{cpo}/roots/{kid}`: a root forgotten.
+  They are kept in `operators/roots.json` beside the tickets.
+
 The tickets an app keeps for a station offline are all of one kind, the
 **offline profile**, which `GET /api/v1/tickets` names as `"offline"`:
 `{"limits", "validityDays", "count", "notBefore": "startOfDayUTC"}` - or
