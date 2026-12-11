@@ -403,9 +403,7 @@ namespace cloud.charging.open.EMSP.Tests
         public async Task ACPOWithALoginGivenOverTheAPI_SignsIn()
         {
 
-            var emsp = NewEMSP(true);
-
-            await emsp.Start();
+            var emsp = await TestPorts.StartedOnFreshPorts(() => NewEMSP(true));
 
             Assert.That(emsp.OCPIServer.Running, Is.True);
 

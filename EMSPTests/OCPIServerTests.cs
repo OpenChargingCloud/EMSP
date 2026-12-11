@@ -168,29 +168,32 @@ namespace cloud.charging.open.EMSP.Tests
         /// <summary>
         /// An EMSP of OCPI 2.2.1 whose WebSocket server of OCPI listens on
         /// 127.0.0.1, at a port of its own, letting a client in by HTTP
-        /// authentication without TLS.
+        /// authentication without TLS. Where one of its ports was taken before
+        /// it could bind it, it is made again on fresh ports.
         /// </summary>
         private async Task<EMSP> StartAnEMSPThatLetsCPOsIn()
         {
 
-            var configuration = TestEMSPs.Offline;
+            emsp = await TestPorts.StartedOnFreshPorts(() => {
 
-            configuration.Add(new JProperty("ocpi", new JObject(
-                                  new JProperty("countryCode",  "DE"),
-                                  new JProperty("partyId",      "GDF"),
-                                  new JProperty("versions",     new JArray("2.2.1"))
-                              )));
+                var configuration = TestEMSPs.Offline;
 
-            configuration.Add(new JProperty("webSocketServer", new JObject(
-                                  new JProperty("enabled",               true),
-                                  new JProperty("address",               "127.0.0.1"),
-                                  new JProperty("port",                  TestPorts.Free().ToUInt16()),
-                                  new JProperty("clientAuthentication",  new JArray("httpAuthWithoutTLS"))
-                              )));
+                configuration.Add(new JProperty("ocpi", new JObject(
+                                      new JProperty("countryCode",  "DE"),
+                                      new JProperty("partyId",      "GDF"),
+                                      new JProperty("versions",     new JArray("2.2.1"))
+                                  )));
 
-            emsp = TestEMSPs.New(directory, configuration);
+                configuration.Add(new JProperty("webSocketServer", new JObject(
+                                      new JProperty("enabled",               true),
+                                      new JProperty("address",               "127.0.0.1"),
+                                      new JProperty("port",                  TestPorts.Free().ToUInt16()),
+                                      new JProperty("clientAuthentication",  new JArray("httpAuthWithoutTLS"))
+                                  )));
 
-            await emsp.Start();
+                return TestEMSPs.New(directory, configuration);
+
+            });
 
             Assert.That(emsp.OCPIServer.Running, Is.True, "The WebSocket server of OCPI is switched on in the file, and not running.");
 
