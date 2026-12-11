@@ -24,7 +24,6 @@ using org.GraphDefined.Vanaheimr.Illias;
 using cloud.charging.open.EMSP.Configuration;
 using cloud.charging.open.EMSP.Drivers;
 
-using TicketLimits = cloud.charging.open.EMSP.Drivers.TicketLimits;
 using cloud.charging.open.EMSP.Tickets;
 
 #endregion
