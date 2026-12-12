@@ -236,7 +236,12 @@ namespace cloud.charging.open.EMSP
 
             Log.Info($"'{user.Id}' removed the roaming partner '{id}' (OCPI {version}).", "ocpi", "partner", "web");
 
-            return JSONResponse(Request, HTTPStatusCode.OK, EMSP.RemotePartiesJSON(IncludeSecrets: true));
+            // The partners as they are now, and what the removal said - of a
+            // CPO's roots too, which go with the last entry of the CPO.
+            var partners = EMSP.RemotePartiesJSON(IncludeSecrets: true);
+            partners["message"] = result.Message;
+
+            return JSONResponse(Request, HTTPStatusCode.OK, partners);
 
         }
 

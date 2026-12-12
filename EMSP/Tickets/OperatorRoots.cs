@@ -380,6 +380,48 @@ namespace cloud.charging.open.EMSP.Tickets
 
         #endregion
 
+        #region TryRemoveAllOf(CPO, out Removed, out Error)
+
+        /// <summary>
+        /// Every root of an operator forgotten, as the peering with it ends:
+        /// false where the index could not take it - and the roots are still
+        /// there.
+        /// </summary>
+        public Boolean TryRemoveAllOf(String                             CPO,
+                                      out IReadOnlyList<OperatorRoot>    Removed,
+                                      [NotNullWhen(false)] out String?   Error)
+        {
+
+            lock (registryLock)
+            {
+
+                var before  = roots.ToList();
+                Removed     = [.. roots.Where(root => String.Equals(root.CPO, CPO, StringComparison.OrdinalIgnoreCase))];
+
+                if (Removed.Count == 0)
+                {
+                    Error = null;
+                    return true;
+                }
+
+                roots.RemoveAll(Removed.Contains);
+
+                if (!TryWriteIndex(out Error))
+                {
+                    roots.Clear();
+                    roots.AddRange(before);
+                    Removed = [];
+                    return false;
+                }
+
+                return true;
+
+            }
+
+        }
+
+        #endregion
+
 
         private Boolean TryWriteIndex([NotNullWhen(false)] out String? Error)
         {

@@ -637,7 +637,7 @@ namespace cloud.charging.open.EMSP
             if (!RemoteParty_Id.TryParse(Id, out var remotePartyId))
                 return OCPIOperationResult.Failed($"'{Id}' is not a remote party identification.");
 
-            if (version.GetRemoteParty(remotePartyId) is null)
+            if (version.GetRemoteParty(remotePartyId) is not RemotePartySummary party)
                 return OCPIOperationResult.Failed($"There is no roaming partner '{remotePartyId}' on OCPI {version.Label}.");
 
             var removed = await version.RemoveRemoteParty(remotePartyId);
@@ -649,7 +649,11 @@ namespace cloud.charging.open.EMSP
 
             Log.Notice($"The roaming partner '{remotePartyId}' was removed from OCPI {version.Label}; its token no longer opens this EMSP.", "ocpi", "partner");
 
-            return OCPIOperationResult.Ok($"The roaming partner '{remotePartyId}' was removed.");
+            // The roots of a CPO this EMSP no longer peers with go with it:
+            // see EMSP.OperatorRoots.cs.
+            var roots = ForgetRootsOfAPartnerGone(party);
+
+            return OCPIOperationResult.Ok($"The roaming partner '{remotePartyId}' was removed.{(roots is null ? "" : " " + roots)}");
 
         }
 

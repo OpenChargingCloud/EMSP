@@ -79,7 +79,7 @@ function emsp({ method, path, body }: Asked): unknown {
         const id = decodeURIComponent(one[2]!);
 
         held = { ...held, partners: held.partners.filter(partner => partner.id !== id) };
-        return held;
+        return { ...held, message: `The roaming partner '${id}' was removed. Its 1 root(s) are no longer handed out to the apps.` };
 
     }
 
@@ -253,6 +253,19 @@ describe('the roaming partners', () => {
 
         assert.equal(name.value, '', 'Reload left what was typed');
         assert.equal(root.querySelector<HTMLElement>('#start-here')!.hidden, true, 'Reload left their token shown');
+
+    });
+
+    it('say what a removal said: of a CPO, that its roots went with it', async () => {
+
+        const root = await opened();
+
+        removeOf(root, 'DE-AAA_CPO')!.click();
+
+        await until(() => /no longer handed out to the apps/.test(root.querySelector('#partner-news')!.textContent!),
+                    'what the removal said of the roots was not said');
+
+        assert.match(said[0]!, /roots of a CPO are no longer handed out/);
 
     });
 

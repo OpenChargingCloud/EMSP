@@ -17,6 +17,7 @@ import { contractsPage }      from './pages/contracts';
 import { driversPage }        from './pages/drivers';
 import { homePage }           from './pages/home';
 import { ocpiPage }           from './pages/ocpi';
+import { operatorRootsPage }  from './pages/operatorRoots';
 import { partnersPage }       from './pages/partners';
 import { profilePage }        from './pages/profile';
 import { tokensPage }         from './pages/tokens';
@@ -88,6 +89,8 @@ startNode({
             nodeMenu.identities,
             { path: '/configuration/ocpi',           label: 'OCPI',              icon: 'fa-plug',           permission: [ 'ocpi:read' ]     },
             { path: '/configuration/ocpi/partners',   label: 'Roaming partners',  icon: 'fa-handshake',      permission: [ 'partners:read' ] },
+            // The roots of the CPOs, which the drivers' apps prove a station by offline.
+            { path: '/configuration/ocpi/roots',      label: 'CPO roots',         icon: 'fa-certificate',    permission: [ 'partners:read' ] },
             { path: '/configuration/ocpi/tokens',     label: 'Tokens',            icon: 'fa-id-card',        permission: [ 'tokens:read' ]   },
             // Who may connect as a CPO, and with what - and whom this EMSP connects to.
             { path: '/configuration/ocpi-server',         label: 'CPOs that connect',  icon: 'fa-tower-broadcast',  permission: [ 'partners:read' ] },
@@ -138,6 +141,7 @@ startNode({
         '/configuration':                 configurationPage,
         '/configuration/ocpi':            ocpiPage,
         '/configuration/ocpi/partners':   partnersPage,
+        '/configuration/ocpi/roots':      operatorRootsPage,
         '/configuration/ocpi/tokens':     tokensPage,
 
         '/configuration/ocpi-server':         messageServerPage,

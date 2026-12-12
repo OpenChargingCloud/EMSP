@@ -532,8 +532,9 @@ namespace cloud.charging.open.EMSP
         /// challenge offline - {"operators": [{"cpo", "roots": [{"kid",
         /// "subject", "notAfter", "pem"}]}]}, the roots still believed. Asked
         /// for by the apps of this EMSP's accounts alone: the roots are public
-        /// keys, but the list tells with whom this EMSP peers. Whoever manages
-        /// the roaming partners gets those that are over as well, as "over".
+        /// keys, but the list tells with whom this EMSP peers - and to whoever
+        /// may look at the roaming partners, for the page of the roots.
+        /// Whoever manages them gets those that are over as well, as "over".
         /// </summary>
         private Task<HTTPResponse> GetOperatorRoots(HTTPRequest Request)
         {
@@ -544,6 +545,7 @@ namespace cloud.charging.open.EMSP
             var mayManage = EMSP.IsAllowed(user, [ Permission.Edit(EMSPAccess.Partners) ]);
 
             if (!mayManage &&
+                !EMSP.IsAllowed(user, [ Permission.Read(EMSPAccess.Partners) ]) &&
                 !EMSP.IsAllowed(user, [ Permission.Run (EMSPAccess.Tickets) ]) &&
                 !EMSP.IsAllowed(user, [ Permission.Edit(EMSPAccess.Tickets) ]))
                 return Task.FromResult(RefusePermission(Request, user, [ Permission.Run(EMSPAccess.Tickets) ], null));

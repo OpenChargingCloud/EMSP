@@ -717,6 +717,12 @@ An app reads them with its tickets, and again with every status list:
 - `DELETE /api/v1/tickets/operators/{cpo}/roots/{kid}`: a root forgotten.
   They are kept in `operators/roots.json` beside the tickets.
 
+The page **CPO roots**, below the roaming partners, shows them to whoever
+may look at the partners, and tells and forgets them for whoever may manage
+the partners. A CPO removed as a roaming partner takes its roots with it:
+the apps are given the roots of the CPOs this EMSP peers with, and the
+removal says so.
+
 The tickets an app keeps for a station offline are all of one kind, the
 **offline profile**, which `GET /api/v1/tickets` names as `"offline"`:
 `{"limits", "validityDays", "count", "notBefore": "startOfDayUTC"}` - or

@@ -450,7 +450,7 @@ export const partnersPage: Page = {
 
         async function remove(version: string, id: string): Promise<void> {
 
-            if (!window.confirm(`Remove the roaming partner '${id}' (OCPI ${version})?\n\nIts token stops opening this EMSP the moment it is gone.`))
+            if (!window.confirm(`Remove the roaming partner '${id}' (OCPI ${version})?\n\nIts token stops opening this EMSP the moment it is gone, and the roots of a CPO are no longer handed out to the apps.`))
                 return;
 
             try
@@ -463,7 +463,10 @@ export const partnersPage: Page = {
 
                 store             = answer;
                 justAdded         = null;
-                lastRegistration  = null;
+
+                // What the removal said: of a CPO, that its roots are no
+                // longer handed out to the apps too.
+                lastRegistration  = answer.message ? { ok: true, message: answer.message } : null;
 
                 draw();
 

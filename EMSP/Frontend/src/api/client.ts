@@ -156,6 +156,8 @@ export interface Partners {
     versions:        string[];
     roles:           string[];
     ourVersionsURL:  string;
+    /** What a removal said - of the CPO's roots too, which go with it. */
+    message?:        string;
 }
 
 /** What it takes to add a roaming partner. */
@@ -540,6 +542,35 @@ export interface RevokedTickets {
     revoked:  { id: string; revokedAt: string; notAfter: string }[];
 }
 
+/**
+ * A root of a charge point operator: a certificate its stations' keys are
+ * certified up to, by which a driver's app proves a station offline.
+ */
+export interface OperatorRoot {
+    /** The SHA-256 of the certificate, in hex. */
+    kid:       string;
+    subject:   string;
+    notAfter:  string;
+    pem:       string;
+}
+
+/** The roots of one charge point operator. */
+export interface OperatorRoots {
+    /** The CPO, as "DE*GEF". */
+    cpo:    string;
+    roots:  OperatorRoot[];
+}
+
+/**
+ * The roots of the CPOs this EMSP knows, those still handed out to the apps -
+ * and, for whoever manages the roaming partners, those that are over.
+ */
+export interface Operators {
+    operators:  OperatorRoots[];
+    over?:      OperatorRoots[];
+    message?:   string;
+}
+
 /** What comes back when a ticket was signed: the ticket, a COSE_Sign in Base64. */
 export interface TicketIssued {
     message:  string;
@@ -673,7 +704,20 @@ export const api = {
         /** The tickets taken back that are not over yet. */
         revoked:    ()                 => request<RevokedTickets>('GET', '/tickets/revoked'),
 
-        issuerURL:  apiURL('/tickets/issuer.pem')
+        issuerURL:  apiURL('/tickets/issuer.pem'),
+
+        /** The roots of the CPOs, which the apps prove a station by offline. */
+        operators: {
+
+            get:     ()                          => request<Operators>('GET', '/tickets/operators'),
+
+            /** A root told: one certificate of an authority, in PEM. */
+            add:     (cpo: string, pem: string)  => request<Operators>('POST', '/tickets/operators', { cpo, pem }),
+
+            remove:  (cpo: string, kid: string)  => request<Operators>(
+                                                        'DELETE', `/tickets/operators/${encodeURIComponent(cpo)}/roots/${encodeURIComponent(kid)}`)
+
+        }
 
     },
 

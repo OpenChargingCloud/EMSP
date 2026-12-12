@@ -234,6 +234,72 @@ namespace cloud.charging.open.EMSP.Tests
         #endregion
 
 
+        #region TheRootsGoWithTheirCPO()
+
+        /// <summary>
+        /// The apps are given the roots of the CPOs this EMSP peers with: a
+        /// CPO removed as a roaming partner takes its roots with it, and the
+        /// removal says so; another CPO's roots stay.
+        /// </summary>
+        [Test]
+        public async Task TheRootsGoWithTheirCPO()
+        {
+
+            using var admin  = await SignedIn();
+
+            var gef          = await Partner(admin, "2.2.1", "GEF");
+            await Partner(admin, "2.2.1", "XYZ");
+
+            foreach (var cpo in new[] { "DE*GEF", "DE*XYZ" })
+                Assert.That((await admin.PostAsync("/api/v1/tickets/operators",
+                                                   JSONBody(new JProperty("cpo", cpo), new JProperty("pem", Root($"{cpo} Root", Authority: true, Days: 3650).ExportCertificatePem())))).StatusCode,
+                            Is.EqualTo(HttpStatusCode.Created));
+
+            var removed      = await admin.DeleteAsync($"/api/v1/ocpi/partners/2.2.1/{gef}");
+            var said         = JObject.Parse(await removed.Content.ReadAsStringAsync());
+
+            using var alice  = await SignedUp("alice");
+            var operators    = JObject.Parse(await alice.GetStringAsync("/api/v1/tickets/operators"))["operators"] as JArray;
+
+            Assert.Multiple(() => {
+                Assert.That(removed.StatusCode,                                        Is.EqualTo(HttpStatusCode.OK));
+                Assert.That(said.Value<String>("message"),                             Does.Contain("1 root(s) are no longer handed out"));
+                Assert.That(said["partners"] as JArray,                                Has.Count.EqualTo(1));
+                Assert.That(operators!.Select(entry => entry.Value<String>("cpo")),    Is.EqualTo(new[] { "DE*XYZ" }));
+                Assert.That(new OperatorRootRegistry(EMSP.OperatorRoots.Directory).All.Select(root => root.CPO),
+                                                                                       Is.EqualTo(new[] { "DE*XYZ" }), "the roots are forgotten, but not on disk");
+            });
+
+        }
+
+        #endregion
+
+
+        #region (private static) Partner(HTTP, Version, PartyId)
+
+        /// <summary>A CPO added as a roaming partner, as the web interface adds one: its id.</summary>
+        private static async Task<String> Partner(HttpClient  HTTP,
+                                                  String      Version,
+                                                  String      PartyId)
+        {
+
+            var response  = await HTTP.PostAsync("/api/v1/ocpi/partners", JSONBody(
+                                                                              new JProperty("version",      Version),
+                                                                              new JProperty("countryCode",  "DE"),
+                                                                              new JProperty("partyId",      PartyId),
+                                                                              new JProperty("role",         "CPO"),
+                                                                              new JProperty("name",         $"CPO {PartyId}")
+                                                                          ));
+            var text      = await response.Content.ReadAsStringAsync();
+
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created), text);
+
+            return JObject.Parse(text).Value<String>("id")!;
+
+        }
+
+        #endregion
+
         #region (private static) Root(Subject, Authority, Days)
 
         /// <summary>A certificate of P-256, self-signed, of an authority or not.</summary>

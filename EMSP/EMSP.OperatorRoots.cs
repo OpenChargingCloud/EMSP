@@ -151,6 +151,47 @@ namespace cloud.charging.open.EMSP
 
         #endregion
 
+        #region (private) ForgetRootsOfAPartnerGone(Party)
+
+        /// <summary>
+        /// The roots of a charge point operator this EMSP no longer peers
+        /// with, forgotten as its last roaming partner entry goes - on any
+        /// OCPI version: the apps are given the roots of the CPOs this EMSP
+        /// peers with (whitepaper ChargingTickets, section 13). What this
+        /// says for the answer to the removal; null where nothing was
+        /// forgotten.
+        /// </summary>
+        private String? ForgetRootsOfAPartnerGone(RemotePartySummary Party)
+        {
+
+            if (Party.Role != protocols.OCPI.Role.CPO)
+                return null;
+
+            if (OCPIVersions.SelectMany(version => version.RemoteParties).
+                             Any(other => other.Role        == protocols.OCPI.Role.CPO &&
+                                          other.CountryCode == Party.CountryCode       &&
+                                          other.PartyId     == Party.PartyId))
+                return null;
+
+            var cpo = $"{Party.CountryCode}*{Party.PartyId}".ToUpperInvariant();
+
+            if (!OperatorRoots.TryRemoveAllOf(cpo, out var removed, out var error))
+            {
+                Log.Error($"The roaming partner {cpo} is gone, but its roots are still handed out to the apps: {error}", "tickets", "pki", "ocpi");
+                return $"Its roots are still handed out to the apps: {error}";
+            }
+
+            if (removed.Count == 0)
+                return null;
+
+            Log.Notice($"The roaming partner {cpo} is gone, and with it its {removed.Count} root(s) {String.Join(", ", removed.Select(root => root.KeyId))}: the apps are no longer given them.", "tickets", "pki", "ocpi");
+
+            return $"Its {removed.Count} root(s) are no longer handed out to the apps.";
+
+        }
+
+        #endregion
+
     }
 
 }
