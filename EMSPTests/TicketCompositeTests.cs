@@ -35,6 +35,8 @@ using org.GraphDefined.Vanaheimr.Illias;
 
 using cloud.charging.open.EMSP.Configuration;
 using cloud.charging.open.EMSP.Tickets;
+using org.GraphDefined.Vanaheimr.COSE;
+using org.GraphDefined.Vanaheimr.MetrologicalCBOR;
 
 #endregion
 

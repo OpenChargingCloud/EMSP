@@ -35,6 +35,7 @@ using cloud.charging.open.EMSP.OCPI;
 using cloud.charging.open.EMSP.Tickets;
 
 using cloud.charging.open.protocols.WWCP.Node.Logging;
+using org.GraphDefined.Vanaheimr.COSE;
 
 #endregion
 

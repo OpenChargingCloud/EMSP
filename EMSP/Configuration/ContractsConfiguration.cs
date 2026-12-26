@@ -58,7 +58,7 @@ namespace cloud.charging.open.EMSP.Configuration
                                                 Drivers.TicketLimits?      TicketLimits      = null,
                                                 TicketConditions?  TicketConditions  = null,
                                                 Boolean?                   AcceptTicketsV1   = null,
-                                                IReadOnlyList<org.GraphDefined.Vanaheimr.Illias.COSEAlgorithm>?  SignatureAlgorithms  = null,
+                                                IReadOnlyList<org.GraphDefined.Vanaheimr.COSE.COSEAlgorithm>?  SignatureAlgorithms  = null,
                                                 UInt32?                    TicketStatusHours = null,
                                                 Drivers.TicketLimits?      OfflineTickets    = null)
     {
@@ -112,7 +112,7 @@ namespace cloud.charging.open.EMSP.Configuration
         /// ML-DSA-44 and Ed25519 as one composite, alone - ES256 is accepted
         /// where the file lists it, for the keys made before.
         /// </summary>
-        public static IReadOnlyList<org.GraphDefined.Vanaheimr.Illias.COSEAlgorithm>  DefaultSignatureAlgorithms
+        public static IReadOnlyList<org.GraphDefined.Vanaheimr.COSE.COSEAlgorithm>  DefaultSignatureAlgorithms
             => TicketAlgorithms.Default;
 
         /// <summary>
@@ -157,7 +157,7 @@ namespace cloud.charging.open.EMSP.Configuration
                 return false;
             }
 
-            List<org.GraphDefined.Vanaheimr.Illias.COSEAlgorithm>? signatureAlgorithms = null;
+            List<org.GraphDefined.Vanaheimr.COSE.COSEAlgorithm>? signatureAlgorithms = null;
 
             if (algorithmNames is not null)
             {

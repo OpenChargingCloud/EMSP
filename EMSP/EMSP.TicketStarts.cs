@@ -29,6 +29,7 @@ using cloud.charging.open.protocols.OCPI;
 
 using cloud.charging.open.EMSP.OCPI;
 using cloud.charging.open.EMSP.Tickets;
+using org.GraphDefined.Vanaheimr.COSE;
 
 #endregion
 

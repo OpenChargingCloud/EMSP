@@ -37,6 +37,7 @@ using Org.BouncyCastle.X509.Extension;
 using org.GraphDefined.Vanaheimr.Illias;
 
 using cloud.charging.open.EMSP.Contracts;
+using org.GraphDefined.Vanaheimr.COSE;
 
 using BCX509Certificate = Org.BouncyCastle.X509.X509Certificate;
 

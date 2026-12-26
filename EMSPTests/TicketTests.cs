@@ -34,6 +34,7 @@ using Org.BouncyCastle.Security;
 using org.GraphDefined.Vanaheimr.Illias;
 
 using cloud.charging.open.EMSP.Tickets;
+using org.GraphDefined.Vanaheimr.COSE;
 
 #endregion
 

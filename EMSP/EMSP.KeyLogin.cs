@@ -29,6 +29,8 @@ using org.GraphDefined.Vanaheimr.Hermod.HTTP;
 using cloud.charging.open.EMSP.Tickets;
 
 using cloud.charging.open.protocols.WWCP.Node.Logging;
+using org.GraphDefined.Vanaheimr.COSE;
+using org.GraphDefined.Vanaheimr.MetrologicalCBOR;
 
 #endregion
 

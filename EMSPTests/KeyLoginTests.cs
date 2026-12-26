@@ -30,6 +30,8 @@ using Org.BouncyCastle.Security;
 using org.GraphDefined.Vanaheimr.Illias;
 
 using cloud.charging.open.EMSP.Tickets;
+using org.GraphDefined.Vanaheimr.COSE;
+using org.GraphDefined.Vanaheimr.MetrologicalCBOR;
 
 using EMSPClass = cloud.charging.open.EMSP.EMSP;
 
