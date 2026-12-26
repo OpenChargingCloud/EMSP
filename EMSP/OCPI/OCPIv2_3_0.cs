@@ -690,19 +690,17 @@ namespace cloud.charging.open.EMSP.OCPI
         #region (override) AnswerOverTheLine(Messaging)
 
         /// <summary>
-        /// What comes over the line, taken as what comes over HTTP: real-time
+        /// What comes over the line, taken as what comes over HTTP: the
+        /// locations, sessions, charge detail records and tariffs of CPOs, and
+        /// what changed at them, kept as those of HTTP are; real-time
         /// authorizations - the message AuthorizeToken -, answered by the tokens
-        /// of this EMSP; the locations of CPOs and what changed at their EVSEs -
-        /// PutLocation and PatchEVSE -, kept with the locations; and how the
-        /// commands of this EMSP went - CommandResult -, kept with the commands.
+        /// of this EMSP, and these tokens themselves; and how the commands of this
+        /// EMSP went - CommandResult -, kept with the commands.
         /// </summary>
         /// <param name="Messaging">OCPI as messages over the lines of this EMSP.</param>
         public override void AnswerOverTheLine(OCPIMessaging Messaging)
-        {
-            emspAPI.AnswerAuthorizationsOverTheLine(Messaging);
-            emspAPI.AnswerLocationsOverTheLine     (Messaging);
-            emspAPI.AnswerCommandResultsOverTheLine(Messaging);
-        }
+
+            => emspAPI.AnswerOverTheLine(Messaging);
 
         #endregion
 

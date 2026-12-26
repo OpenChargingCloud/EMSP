@@ -227,6 +227,13 @@ namespace cloud.charging.open.EMSP
             ocpiNetworkingNode.Messaging.RequestGate = (line, action, payload) => WhyMayNotHandle(line.Connection, ConnectionUse.OCPI, action, payload, MessageDirection.In);
             ocpiNetworkingNode.Messaging.SendGate    = (line, action, payload) => WhyMayNotHandle(line.Connection, ConnectionUse.OCPI, action, payload, MessageDirection.Out);
 
+            // Who asks is the CPO whose connection the line is, where that names a
+            // party. A connection this EMSP makes may name none: what is asked over
+            // it is answered where it says itself whose it is, as a token at the
+            // moment it is used, and refused where who asks must be known.
+            ocpiNetworkingNode.Messaging.PartyOf        = CPOOf;
+            ocpiNetworkingNode.Messaging.AnswerNoParty  = true;
+
             // What a CPO asks over its line - a token, at the moment it is
             // used -, answered by the version the line speaks.
             foreach (var version in OCPIVersions)
@@ -256,6 +263,28 @@ namespace cloud.charging.open.EMSP
             #endregion
 
         }
+
+        #endregion
+
+        #region CPOOf(Line)
+
+        /// <summary>
+        /// The party at the far end of a line of OCPI: that of the connection of
+        /// the CPO it is - one that comes in, by the name the CPO came under, one
+        /// this EMSP makes, by the name it gave the far end -, of the version the
+        /// line speaks; or null, where that names no party.
+        /// </summary>
+        /// <param name="Line">A line of OCPI.</param>
+        public OCPIParty? CPOOf(OCPIMessageLine Line)
+
+            => Connections?.Connections.FirstOrDefault(connection => connection.OCPIVersion is not null &&
+                                                                     connection.OCPIVersion == Line.Version &&
+                                                                     (connection.Inbound
+                                                                          ? connection.InboundName == Line.FarEnd.ToString() || NextHopOf(connection) == Line.FarEnd
+                                                                          : NextHopOf(connection) == Line.FarEnd)) is { } connection
+
+                   ? OCPIPartnerLines.PartyOf(connection)
+                   : null;
 
         #endregion
 
