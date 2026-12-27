@@ -394,6 +394,9 @@ namespace cloud.charging.open.EMSP
             // tickets, which needs the OCPI API and the ticket issuer.
             ticketStartSweeper?.Dispose();
 
+            foreach (var version in OCPIVersions)
+                version.StopTelling();
+
             // Stopped first, so that no roaming partner changes anything once
             // the queue is written out; the node below stops again, which does
             // no harm. Written out where stopping fails as well: whatever

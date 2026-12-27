@@ -31,6 +31,7 @@ using cloud.charging.open.EMSP.OCPI;
 
 using cloud.charging.open.protocols.WWCP.Node;
 using cloud.charging.open.protocols.WWCP.Node.Logging;
+using cloud.charging.open.protocols.OCPI.Node;
 
 #endregion
 
@@ -167,6 +168,17 @@ namespace cloud.charging.open.EMSP
 
         #endregion
 
+
+        #region OCPITransports
+
+        /// <summary>
+        /// Which way OCPI is spoken to the roaming partners: over HTTPS with a
+        /// token, or over a WebSocket or SSH.
+        /// </summary>
+        public OCPITransports  OCPITransports
+            => ocpiSettings.Transports ?? OCPITransports.Automatic;
+
+        #endregion
 
         #region (private) BuildOCPI(Configuration)
 
@@ -380,6 +392,7 @@ namespace cloud.charging.open.EMSP
                        new JProperty("locationsAsOpenData",  ocpiAPI.LocationsAsOpenData),
                        new JProperty("tariffsAsOpenData",    ocpiAPI.TariffsAsOpenData),
                        new JProperty("allowDowngrades",      ocpiAPI.AllowDowngrades ?? false),
+                       new JProperty("transports",           OCPITransports.ToJSON()),
                        new JProperty("logRequests",          ocpiSettings.Logging?.Requests != false),
                        new JProperty("logPayloads",          ocpiSettings.Logging?.Payloads == true)
                    )),

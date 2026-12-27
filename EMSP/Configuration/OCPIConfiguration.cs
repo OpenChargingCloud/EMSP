@@ -23,6 +23,8 @@ using Newtonsoft.Json.Linq;
 
 using cloud.charging.open.protocols.WWCP.Node.Configuration;
 
+using cloud.charging.open.protocols.OCPI.Node;
+
 #endregion
 
 namespace cloud.charging.open.EMSP.Configuration
@@ -57,6 +59,7 @@ namespace cloud.charging.open.EMSP.Configuration
     /// <param name="TariffsAsOpenData">Whether anybody may read the tariffs this EMSP holds without a token.</param>
     /// <param name="AllowDowngrades">Whether a partner may overwrite an object with an older one.</param>
     /// <param name="Logging">What of the OCPI traffic ends up in the event log.</param>
+    /// <param name="Transports">Which way OCPI is spoken to the roaming partners: over HTTPS with a token, or over a WebSocket or SSH.</param>
     public sealed record OCPIConfiguration(String?                 CountryCode           = null,
                                            String?                 PartyId               = null,
                                            String?                 Name                  = null,
@@ -66,7 +69,8 @@ namespace cloud.charging.open.EMSP.Configuration
                                            Boolean?                LocationsAsOpenData   = null,
                                            Boolean?                TariffsAsOpenData     = null,
                                            Boolean?                AllowDowngrades       = null,
-                                           OCPILogging?            Logging               = null)
+                                           OCPILogging?            Logging               = null,
+                                           OCPITransports?         Transports            = null)
     {
 
         #region Data
@@ -226,6 +230,13 @@ namespace cloud.charging.open.EMSP.Configuration
 
             #endregion
 
+            #region Which way OCPI is spoken
+
+            if (!OCPITransports.TryParse(JSON, SectionName, out var transports, out Error))
+                return false;
+
+            #endregion
+
             #region Logging
 
             OCPILogging? logging = null;
@@ -256,7 +267,8 @@ namespace cloud.charging.open.EMSP.Configuration
                                 locationsOpen,
                                 tariffsOpen,
                                 downgrades,
-                                logging
+                                logging,
+                                transports
                             );
 
             return true;
@@ -287,6 +299,8 @@ namespace cloud.charging.open.EMSP.Configuration
             if (TariffsAsOpenData.  HasValue)     json.Add("tariffsAsOpenData",    TariffsAsOpenData.  Value);
             if (AllowDowngrades.    HasValue)     json.Add("allowDowngrades",      AllowDowngrades.    Value);
             if (Logging             is not null)  json.Add("logging",              Logging.ToJSON());
+
+            Transports?.AddTo(json);
 
             return json;
 

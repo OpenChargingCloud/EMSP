@@ -17,6 +17,7 @@
 
 #region Usings
 
+using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 
 using Newtonsoft.Json.Linq;
@@ -55,6 +56,14 @@ namespace cloud.charging.open.EMSP.OCPI
 
         private readonly V.CommonAPI     commonAPI;
         private readonly V.EMSP_HTTPAPI  emspAPI;
+        private readonly OCPICatchUp     catchUp;
+
+        /// <summary>
+        /// The tokens that were taken away here, as they were at last: valid no
+        /// more. A CPO that had no line then is told once it has. Known until
+        /// this EMSP ends.
+        /// </summary>
+        private readonly ConcurrentDictionary<Token_Id, V.Token>  goneTokens   = new ();
 
         #endregion
 
@@ -131,6 +140,15 @@ namespace cloud.charging.open.EMSP.OCPI
             // The token of such a start, good at its EVSE alone.
             emspAPI.OnLocalTokenAuthorization             += (from, to, tokenStatus, locationReference, cancellationToken)
                                                                  => Task.FromResult(EMSP.AuthorizeTicketStart(Label, tokenStatus.Token.Id, from, locationReference));
+
+            // Whoever is reached over a line is told what it has not taken yet
+            // once its line is up.
+            catchUp   = new OCPICatchUp(
+                            LinesToTheCPOs,
+                            CatchUp,
+                            (partner, exception) => EMSP.Log.Exception(exception, $"OCPI {Label}: '{(partner.Length > 0 ? partner : "the CPOs")}' could not be told what is new", "ocpi", "tokens", "partner"),
+                            EMSP.TimeProvider
+                        );
 
             WireEvents();
 
@@ -305,6 +323,9 @@ namespace cloud.charging.open.EMSP.OCPI
             if (!commonAPI.TryGetRemoteParty(Id, out var party))
                 return OCPIOperationResult.Failed($"There is no roaming partner '{Id}' on OCPI 2.3.0.");
 
+            if (!MayUseHTTPS(Id))
+                return OCPIOperationResult.Failed($"OCPI is spoken to '{Id}' over a WebSocket or SSH alone, as the configuration of this EMSP says: there is nothing to register over HTTPS.");
+
             var client = emspAPI.GetCPOClient(party, AllowCachedClients: false);
 
             if (client is null)
@@ -371,6 +392,8 @@ namespace cloud.charging.open.EMSP.OCPI
             if (!result.IsSuccess)
                 return result.ErrorResponse ?? "The library declined to add the token and did not say why.";
 
+            goneTokens.TryRemove(Spec.Id, out _);
+
             await PushToPartners(Spec.Id);
 
             return null;
@@ -384,6 +407,17 @@ namespace cloud.charging.open.EMSP.OCPI
             // OCPI has no way to take a token back from a partner: they are
             // told that it is not valid any more, before it is gone here.
             await SetTokenValid(Id, false);
+
+            // Whoever could not be told now is told later. A CPO that has to ask
+            // before every use need not be: it is answered that nobody knows it.
+            if (commonAPI.TryGetTokenStatus(EMSP.PartyId, Id, out var tokenStatus) &&
+                !tokenStatus.Token.IsValid &&
+                 tokenStatus.Token.WhitelistType != WhitelistType.NEVER)
+            {
+                goneTokens[Id] = tokenStatus.Token;
+            }
+            else
+                catchUp.Forget($"token {Id}");
 
             var result = await commonAPI.RemoveToken(EMSP.PartyId, Id);
 
@@ -434,6 +468,123 @@ namespace cloud.charging.open.EMSP.OCPI
 
         #endregion
 
+        #region (private) LinesToTheCPOs() / CatchUp(Partner, Line)
+
+        /// <summary>
+        /// The lines to CPOs that are up now, each by the party it is of - or by
+        /// the name it is reached by, where it names none.
+        /// </summary>
+        private IEnumerable<(String Partner, OCPIMessageLine Line)> LinesToTheCPOs()
+        {
+
+            if (EMSP.Connections is not { } connections)
+                yield break;
+
+            var messaging  = EMSP.OCPINetworkingNode.Messaging;
+            var seen       = new HashSet<String>(StringComparer.Ordinal);
+
+            foreach (var connection in connections.Connections.
+                                                   Where(connection => connection.ConnectionType == ConnectionType.CPO &&
+                                                                       connection.OCPIVersion    == Label).
+                                                   ToArray())
+            {
+
+                var destination  = OCPIPartnerLines.DestinationOf(messaging, connection);
+                var partner      = OCPIPartnerLines.PartyOf(connection)?.Id.ToString() ?? destination.ToString();
+
+                if (messaging.LineTo(destination) is { } line &&
+                    line.Version == Label                     &&
+                    MayUse(connection)                        &&
+                    seen.Add(partner))
+                {
+                    yield return (partner, line);
+                }
+
+            }
+
+        }
+
+        /// <summary>
+        /// Tell a CPO over its line what it has not taken yet: the tokens of this
+        /// EMSP, and those that were taken away.
+        /// </summary>
+        /// <returns>Whether it has everything now.</returns>
+        private async Task<Boolean> CatchUp(String           Partner,
+                                            OCPIMessageLine  Line)
+        {
+
+            foreach (var id in commonAPI.GetTokenStatus().Select(tokenStatus => tokenStatus.Token.Id).Concat(goneTokens.Keys).Distinct().ToArray())
+            {
+
+                // As it is when its turn comes, and not as it was at the first.
+                var token = commonAPI.GetTokenStatus().FirstOrDefault(tokenStatus => tokenStatus.Token.Id == id)?.Token
+                                ?? goneTokens.GetValueOrDefault(id);
+
+                if (token is null || catchUp.HasTaken(Partner, $"token {id}", token.LastUpdated))
+                    continue;
+
+                // One that is not taken now for want of a line, or of a partner
+                // at the far end, speaks for the rest.
+                if (!await TellOverTheLine(token, Partner, Line))
+                    return false;
+
+            }
+
+            return true;
+
+        }
+
+        /// <summary>
+        /// This EMSP ends: nobody is told anything on its own any more.
+        /// </summary>
+        public override void StopTelling()
+            => catchUp.Dispose();
+
+        #endregion
+
+        #region (private) TellOverTheLine(Token, Partner, Line)
+
+        /// <summary>
+        /// Send a token to a CPO over its line - the message PutToken -, and
+        /// remember that it took it: false, where it is worth another try.
+        /// </summary>
+        private async Task<Boolean> TellOverTheLine(V.Token          Token,
+                                                    String           Partner,
+                                                    OCPIMessageLine  Line)
+        {
+
+            try
+            {
+
+                var result = await V.TokenMessages.SendPutToken(
+                                       EMSP.OCPINetworkingNode.Messaging,
+                                       Line.FarEnd,
+                                       Token
+                                   );
+
+                if (result.IsAnswer)
+                    EMSP.Log.Info   ($"The token '{Token.Id}' was sent to '{Partner}' over {Line.Subprotocol} on OCPI {Label}.", "ocpi", "tokens", "partner");
+                else
+                    EMSP.Log.Warning($"The token '{Token.Id}' was not taken by '{Partner}' over {Line.Subprotocol} on OCPI {Label}: {$"{result.ErrorCode} {result.Description}".Trim()}", "ocpi", "tokens", "partner");
+
+                if (OCPICatchUp.IsWorthAnotherTry(result))
+                    return false;
+
+                catchUp.Taken(Partner, $"token {Token.Id}", Token.LastUpdated);
+
+                return true;
+
+            }
+            catch (Exception e)
+            {
+                EMSP.Log.Warning($"The token '{Token.Id}' could not be sent to '{Partner}' over {Line.Subprotocol} on OCPI {Label}: {e.Message}", "ocpi", "tokens", "partner");
+                return false;
+            }
+
+        }
+
+        #endregion
+
         #region (private) PushToPartners(Id) / PushAllTokens()
 
         /// <summary>
@@ -447,7 +598,11 @@ namespace cloud.charging.open.EMSP.OCPI
         /// for a CPO, and nothing called it. A partner that cannot be reached,
         /// or declines the token, is said in the log and does not undo what
         /// was done here: it is sent everything again when it is registered
-        /// with, and each token again whenever it changes.
+        /// with, what it has not taken when its line is up, and each token
+        /// again whenever it changes.
+        ///
+        /// Over the CPO's line of OCPI, a WebSocket or SSH, where it is
+        /// connected so, and over HTTP otherwise.
         /// </remarks>
         private async Task PushToPartners(Token_Id Id)
         {
@@ -455,12 +610,21 @@ namespace cloud.charging.open.EMSP.OCPI
             if (commonAPI.GetTokenStatus().FirstOrDefault(tokenStatus => tokenStatus.Token.Id == Id) is not { } status)
                 return;
 
+            foreach (var (partner, line) in LinesToTheCPOs().ToArray())
+                if (!await TellOverTheLine(status.Token, partner, line))
+                    catchUp.Missed(partner);
+
             foreach (var party in commonAPI.RemoteParties.ToArray())
             {
 
-                var client = emspAPI.GetCPOClient(party);
+                // Told over its line.
+                if (LineTo(party.Id) is not null)
+                    continue;
 
-                // No token and no versions URL of theirs yet: nowhere to send it.
+                var client = HTTPClientTo(party.Id);
+
+                // No token and no versions URL of theirs yet, or none to be used:
+                // nowhere to send it.
                 if (client is null)
                     continue;
 
@@ -470,14 +634,14 @@ namespace cloud.charging.open.EMSP.OCPI
                     var response = await client.PutToken(status.Token);
 
                     if (response.StatusCode == protocols.OCPI.StatusCode.Success)
-                        EMSP.Log.Info   ($"The token '{Id}' was sent to '{party.Id}' on OCPI {Label}.", "ocpi", "tokens", "partner");
+                        EMSP.Log.Info   ($"The token '{Id}' was sent to '{party.Id}' over HTTP on OCPI {Label}.", "ocpi", "tokens", "partner");
                     else
-                        EMSP.Log.Warning($"The token '{Id}' was not taken by '{party.Id}' on OCPI {Label}: {response.StatusCode} {response.StatusMessage}", "ocpi", "tokens", "partner");
+                        EMSP.Log.Warning($"The token '{Id}' was not taken by '{party.Id}' over HTTP on OCPI {Label}: {response.StatusCode} {response.StatusMessage}", "ocpi", "tokens", "partner");
 
                 }
                 catch (Exception e)
                 {
-                    EMSP.Log.Warning($"The token '{Id}' could not be sent to '{party.Id}' on OCPI {Label}: {e.Message}", "ocpi", "tokens", "partner");
+                    EMSP.Log.Warning($"The token '{Id}' could not be sent to '{party.Id}' over HTTP on OCPI {Label}: {e.Message}", "ocpi", "tokens", "partner");
                 }
 
             }
@@ -525,10 +689,50 @@ namespace cloud.charging.open.EMSP.OCPI
                                                                JObject    Beside)
         {
 
-            var client = emspAPI.GetCPOClient(Place.Partner);
+            var token = new V.Token(
+                            EMSP.PartyId.CountryCode,
+                            EMSP.PartyId.PartyId,
+                            Token,
+                            TokenType.APP_USER,
+                            Contract_Id.Parse(Token.ToString()),
+                            EMSP.BusinessDetails.Name,
+                            true,
+                            WhitelistType.NEVER
+                        );
+
+            // Over the line of OCPI to the CPO, where it is connected so.
+            if (LineTo(Place.Partner) is (var destination, var line))
+            {
+
+                besideCommands[AuthRef] = Beside;
+
+                try
+                {
+
+                    var result = await emspAPI.StartSessionOverTheLine(
+                                           EMSP.OCPINetworkingNode.Messaging,
+                                           destination,
+                                           token,
+                                           Location_Id.Parse(Place.Location),
+                                           EVSE_UId.   Parse(Place.EVSEUId),
+                                           AuthorizationReference:  AuthorizationReference.Parse(AuthRef),
+                                           CommandId:               Command_Id.Parse(CommandId)
+                                       );
+
+                    return Answered(Place.Partner.ToString(), $"start over {line.Subprotocol}", result.ErrorCode ?? "", result.Description, result.Data?.Result.ToString());
+
+                }
+                finally
+                {
+                    besideCommands.TryRemove(AuthRef, out _);
+                }
+
+            }
+
+            var client = HTTPClientTo(Place.Partner);
 
             if (client is null)
-                return new CommandAnswer(false, $"There is no way to '{Place.Partner}' on OCPI {Label}: it has handed out no token and no versions URL.");
+                return new CommandAnswer(false, NoWayTo(Place.Partner));
 
             besideCommands[AuthRef] = Beside;
 
@@ -536,16 +740,7 @@ namespace cloud.charging.open.EMSP.OCPI
             {
 
                 var response = await client.StartSession(
-                                         new V.Token(
-                                             EMSP.PartyId.CountryCode,
-                                             EMSP.PartyId.PartyId,
-                                             Token,
-                                             TokenType.APP_USER,
-                                             Contract_Id.Parse(Token.ToString()),
-                                             EMSP.BusinessDetails.Name,
-                                             true,
-                                             WhitelistType.NEVER
-                                         ),
+                                         token,
                                          Location_Id.Parse(Place.Location),
                                          EVSE_UId.   Parse(Place.EVSEUId),
                                          AuthorizationReference: AuthorizationReference.Parse(AuthRef),
@@ -569,10 +764,36 @@ namespace cloud.charging.open.EMSP.OCPI
                                                               JObject         Beside)
         {
 
-            var client = emspAPI.GetCPOClient(Partner);
+            // Over the line of OCPI to the CPO, where it is connected so.
+            if (LineTo(Partner) is (var destination, var line))
+            {
+
+                besideCommands[SessionId] = Beside;
+
+                try
+                {
+
+                    var result = await emspAPI.StopSessionOverTheLine(
+                                           EMSP.OCPINetworkingNode.Messaging,
+                                           destination,
+                                           Session_Id.Parse(SessionId),
+                                           Command_Id.Parse(CommandId)
+                                       );
+
+                    return Answered(Partner.ToString(), $"stop over {line.Subprotocol}", result.ErrorCode ?? "", result.Description, result.Data?.Result.ToString());
+
+                }
+                finally
+                {
+                    besideCommands.TryRemove(SessionId, out _);
+                }
+
+            }
+
+            var client = HTTPClientTo(Partner);
 
             if (client is null)
-                return new CommandAnswer(false, $"There is no way to '{Partner}' on OCPI {Label}: it has handed out no token and no versions URL.");
+                return new CommandAnswer(false, NoWayTo(Partner));
 
             besideCommands[SessionId] = Beside;
 
@@ -617,10 +838,10 @@ namespace cloud.charging.open.EMSP.OCPI
 
             }
 
-            var client = emspAPI.GetCPOClient(Partner);
+            var client = HTTPClientTo(Partner);
 
             if (client is null)
-                return new CommandAnswer(false, $"There is no way to '{Partner}' on OCPI {Label}: it is not connected over a line, and has handed out no token and no versions URL.");
+                return new CommandAnswer(false, NoWayTo(Partner));
 
             var response = await client.UnlockConnector(
                                      Location_Id. Parse(Location),
@@ -638,15 +859,17 @@ namespace cloud.charging.open.EMSP.OCPI
         /// The line of OCPI of this version to a CPO, and the name it is reached
         /// by: one that names the CPO's party - or else, of the connections to
         /// CPOs this EMSP makes, which name no party at the far end, as a
-        /// connection of OCPI names no node there, the one line there is.
-        /// Null, where there is none, or more than one that could be it.
+        /// connection of OCPI names no node there, the one line there is, where
+        /// the CPO is the one partner it could be of. Null, where there is none,
+        /// or it is not certain whose it is: a command must not reach another CPO.
         /// </summary>
         /// <param name="Partner">The CPO.</param>
         private (NetworkingNode_Id Destination, OCPIMessageLine Line)? LineTo(RemoteParty_Id Partner)
         {
 
-            if (EMSP.Connections is not { } connections ||
-                Partner.AsPartyId() is not { } party)
+            if (EMSP.Connections is not { } connections    ||
+                Partner.AsPartyId() is not { } party       ||
+                !EMSP.OCPITransports.MayUseLines(party))
             {
                 return null;
             }
@@ -666,11 +889,72 @@ namespace cloud.charging.open.EMSP.OCPI
                               Where (line => line.Line?.Version == Label).
                               ToArray();
 
-            return unnamed.Length == 1
+            return unnamed.Length == 1 && TheUnnamedCPO() == party
                        ? (unnamed[0].Destination, unnamed[0].Line!)
                        : null;
 
         }
+
+        /// <summary>
+        /// The CPO at the far end of a line that names none: the one partner that
+        /// has no line of its own. Null, where there are more, as each of them
+        /// could be there.
+        /// </summary>
+        private Party_Idv3? TheUnnamedCPO()
+        {
+
+            if (EMSP.Connections is not { } connections)
+                return null;
+
+            var messaging   = EMSP.OCPINetworkingNode.Messaging;
+
+            var candidates  = commonAPI.RemoteParties.
+                                  Select(remoteParty => remoteParty.Id.AsPartyId()).
+                                  OfType<Party_Idv3>().
+                                  Distinct().
+                                  Where (candidate => OCPIPartnerLines.LineTo(messaging, connections.Connections, candidate, Label) is null).
+                                  ToArray();
+
+            return candidates.Length == 1
+                       ? candidates[0]
+                       : null;
+
+        }
+
+        /// <summary>
+        /// Whether OCPI may be spoken over a connection to a CPO: as said for the
+        /// CPO at its far end, or for all where nobody knows which one that is.
+        /// </summary>
+        private Boolean MayUse(ConnectionEntry Connection)
+
+            => (OCPIPartnerLines.PartyOf(Connection)?.Id ?? TheUnnamedCPO()) is { } party
+                   ? EMSP.OCPITransports.MayUseLines(party)
+                   : EMSP.OCPITransports.Default != OCPITransport.HTTPS;
+
+        /// <summary>
+        /// Whether a CPO may be called over HTTPS with its token.
+        /// </summary>
+        private Boolean MayUseHTTPS(RemoteParty_Id Partner)
+            => Partner.AsPartyId() is not { } party ||
+               EMSP.OCPITransports.MayUseHTTPS(party);
+
+        /// <summary>
+        /// The HTTP client to a CPO. Null, where it handed out no token and no
+        /// versions URL, or where OCPI is not to be spoken to it over HTTPS.
+        /// </summary>
+        private V.EMSP.HTTP.EMSP2CPO_HTTPClient? HTTPClientTo(RemoteParty_Id Partner)
+            => MayUseHTTPS(Partner)
+                   ? emspAPI.GetCPOClient(Partner)
+                   : null;
+
+        private String NoWayTo(RemoteParty_Id Partner)
+
+            => $"There is no way to '{Partner}' on OCPI {Label}: " +
+               (Partner.AsPartyId() is { } party ? EMSP.OCPITransports.For(party) : OCPITransport.Auto) switch {
+                   OCPITransport.HTTPS           => "it is to be called over HTTPS alone, and has handed out no token and no versions URL.",
+                   OCPITransport.WebSocketOrSSH  => "it is to be reached over a WebSocket or SSH alone, and is not connected so.",
+                   _                             => "it is not connected over a line, and has handed out no token and no versions URL."
+               };
 
 
         public override Boolean TryGetCommandResult(String                             CommandId,

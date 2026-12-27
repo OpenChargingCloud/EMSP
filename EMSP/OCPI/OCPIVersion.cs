@@ -632,6 +632,12 @@ namespace cloud.charging.open.EMSP.OCPI
         { }
 
         /// <summary>
+        /// This EMSP ends: the partners are told nothing on its own any more.
+        /// </summary>
+        public virtual void StopTelling()
+        { }
+
+        /// <summary>
         /// The EMSP modules this version offers, by the name OCPI gives them.
         /// </summary>
         protected abstract IEnumerable<String>  Modules { get; }

@@ -204,6 +204,7 @@ it offers:
     "locationsAsOpenData":  false,
     "tariffsAsOpenData":    false,
     "allowDowngrades":      false,
+    "transport":            "auto",
     "logging":      { "requests": true, "payloads": false }
   }
 }
@@ -214,6 +215,26 @@ country code and a party identification are what every partner knows this
 EMSP by and what it wrote into their credentials, and changing them under a
 live registration would not rename the EMSP, it would make it a second one
 nobody is registered with.
+
+OCPI 2.3.0 is spoken to a partner over HTTPS with a token, or as messages over
+the WebSocket or SSH connection to it. Which of the two is said by `transport`
+in the `ocpi` section, and for single partners by `partnerTransports`:
+
+```json
+"ocpi": { "transport": "auto", "partnerTransports": { "DE-GEF": "https" } }
+```
+
+| `transport` | |
+|---|---|
+| `auto` | over the WebSocket or SSH connection where there is one, over HTTPS otherwise; the default |
+| `https` | over HTTPS with a token alone, whatever connections there are |
+| `websocketOrSSH` | over a WebSocket or SSH alone: without a connection nothing is sent, and what was missed is sent once there is one |
+
+It says what this EMSP sends. What a partner sends is answered the way it came:
+whether it may come is said by the connections and logins, and by the tokens
+handed out. With `websocketOrSSH` there is no registration over HTTPS. OCPI
+2.1.1 and 2.2.1 have no messages for all of this, and stay with HTTPS. Read once, at
+the start.
 
 **2.3.0 like the others.** The library keeps the data of a CPO that pushes on
 2.3.0 apart from this EMSP's own parties, as it does on 2.2.1, so its
