@@ -922,6 +922,36 @@ namespace cloud.charging.open.EMSP.OCPI
         }
 
         /// <summary>
+        /// The only CPO this EMSP knows on this version, as a partner or by a
+        /// connection that names it. Stricter than <see cref="TheUnnamedCPO"/>:
+        /// what comes over a line may change what belongs to that CPO, and a
+        /// second one could be at its far end.
+        /// </summary>
+        public override OCPIParty?  TheOnlyCPO
+        {
+            get
+            {
+
+                var partners  = commonAPI.RemoteParties.
+                                    Select(remoteParty => remoteParty.Id.AsPartyId());
+
+                var named     = (EMSP.Connections?.Connections ?? []).
+                                    Where (connection  => connection.OCPIVersion == Label).
+                                    Select(connection  => OCPIPartnerLines.PartyOf(connection)?.Id);
+
+                var known     = partners.Concat(named).
+                                    OfType<Party_Idv3>().
+                                    Distinct().
+                                    ToArray();
+
+                return known.Length == 1
+                           ? new OCPIParty(known[0], Role.CPO)
+                           : null;
+
+            }
+        }
+
+        /// <summary>
         /// Whether OCPI may be spoken over a connection to a CPO: as said for the
         /// CPO at its far end, or for all where nobody knows which one that is.
         /// </summary>

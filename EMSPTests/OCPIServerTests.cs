@@ -519,6 +519,69 @@ namespace cloud.charging.open.EMSP.Tests
 
         #endregion
 
+        #region ACPO_TheEMSPConnectsTo_IsNamed_OrIsTheOnlyOne()
+
+        /// <summary>
+        /// A connection to a CPO names its party. One that names none is of the
+        /// only CPO this EMSP knows - and of nobody as soon as there are two:
+        /// what comes over it changes what belongs to that CPO.
+        /// </summary>
+        [Test]
+        public async Task ACPO_TheEMSPConnectsTo_IsNamed_OrIsTheOnlyOne()
+        {
+
+            var configuration = TestEMSPs.Offline;
+
+            configuration.Add(new JProperty("ocpi", new JObject(
+                                  new JProperty("countryCode",  "DE"),
+                                  new JProperty("partyId",      "GDF"),
+                                  new JProperty("versions",     new JArray("2.3.0"))
+                              )));
+
+            emsp = TestEMSPs.New(directory, configuration);
+
+            var version = emsp.OCPIVersions.Single();
+
+            async Task Partner(String PartyId)
+            {
+
+                var added = await emsp.AddRemotePartyAsync(new JObject(
+                                      new JProperty("version",      "2.3.0"),
+                                      new JProperty("countryCode",  "DE"),
+                                      new JProperty("partyId",      PartyId),
+                                      new JProperty("role",         "CPO"),
+                                      new JProperty("name",         PartyId)
+                                  ));
+
+                Assert.That(added.Success, Is.True, added.Message);
+
+            }
+
+            void Connection(String? Party)
+                => Assert.That(emsp.Connections.TryAddConnection(I18NString.Create("A CPO the EMSP connects to"),
+                                                                 URL.Parse($"ws://127.0.0.1:{TestPorts.Free()}/DE-GDF"),
+                                                                 "CPO", false, null, null,
+                                                                 out _, out var error,
+                                                                 RemoteNodeId:  Party,
+                                                                 OCPIVersion:   "2.3.0"),
+                               Is.True, error);
+
+            Assert.That(version.TheOnlyCPO,                 Is.Null,  "There is none.");
+
+            await Partner("GEF");
+            Connection(null);
+            Connection("DE-GEF");
+
+            Assert.That(version.TheOnlyCPO?.Id.ToString(),  Is.EqualTo("DEGEF"));
+
+            Connection("DE-XEV");
+
+            Assert.That(version.TheOnlyCPO,                 Is.Null,  "There is a second one, by its connection.");
+
+        }
+
+        #endregion
+
     }
 
 }

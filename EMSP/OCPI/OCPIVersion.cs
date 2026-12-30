@@ -623,6 +623,14 @@ namespace cloud.charging.open.EMSP.OCPI
         }
 
         /// <summary>
+        /// The CPO at the far end of a connection of this version that names
+        /// none: the only one this EMSP has an agreement with. Null, where there
+        /// are more or none, or the version does not say.
+        /// </summary>
+        public virtual cloud.charging.open.protocols.OCPI.Transport.OCPIParty?  TheOnlyCPO
+            => null;
+
+        /// <summary>
         /// Answer what CPOs ask of this version over the lines of OCPI - a
         /// WebSocket or SSH - of this EMSP: nothing, where the version has no
         /// messages of its own.

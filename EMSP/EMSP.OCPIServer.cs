@@ -203,9 +203,11 @@ namespace cloud.charging.open.EMSP
 
             #region The connections: CPOs, over OCPI only
 
+            // A connection this EMSP makes names the CPO it leads to - its party
+            // in OCPI, "DE-GEF" -, as the server of the CPO does not say it.
             UseConnections(new ConnectionRules {
-                               Types                  = [ ConnectionType.CPO ],
-                               NamesTheNodeItLeadsTo  = false
+                               Types                = [ ConnectionType.CPO ],
+                               NamesWhoIsThereOver  = new HashSet<ConnectionUse> { ConnectionUse.OCPI }
                            },
                            $"emsp@{Environment.MachineName}",
                            "ocpi");
@@ -228,9 +230,9 @@ namespace cloud.charging.open.EMSP
             ocpiNetworkingNode.Messaging.SendGate    = (line, action, payload) => WhyMayNotHandle(line.Connection, ConnectionUse.OCPI, action, payload, MessageDirection.Out);
 
             // Who asks is the CPO whose connection the line is, where that names a
-            // party. A connection this EMSP makes may name none: what is asked over
-            // it is answered where it says itself whose it is, as a token at the
-            // moment it is used, and refused where who asks must be known.
+            // party. A connection this EMSP makes may name none: it is of its one
+            // partner, where it has just one. Otherwise nothing is read or changed
+            // over it, and only a card may be asked about at the moment it is used.
             ocpiNetworkingNode.Messaging.PartyOf        = CPOOf;
             ocpiNetworkingNode.Messaging.AnswerNoParty  = true;
 
@@ -272,7 +274,8 @@ namespace cloud.charging.open.EMSP
         /// The party at the far end of a line of OCPI: that of the connection of
         /// the CPO it is - one that comes in, by the name the CPO came under, one
         /// this EMSP makes, by the name it gave the far end -, of the version the
-        /// line speaks; or null, where that names no party.
+        /// line speaks. One this EMSP makes that names no party is of the only
+        /// partner, where there is just one; or else null.
         /// </summary>
         /// <param name="Line">A line of OCPI.</param>
         public OCPIParty? CPOOf(OCPIMessageLine Line)
@@ -283,7 +286,10 @@ namespace cloud.charging.open.EMSP
                                                                           ? connection.InboundName == Line.FarEnd.ToString() || NextHopOf(connection) == Line.FarEnd
                                                                           : NextHopOf(connection) == Line.FarEnd)) is { } connection
 
-                   ? OCPIPartnerLines.PartyOf(connection)
+                   ? OCPIPartnerLines.PartyOf(connection) ??
+                         (connection.Inbound
+                              ? null
+                              : OCPIVersions.FirstOrDefault(version => version.Label == connection.OCPIVersion)?.TheOnlyCPO)
                    : null;
 
         #endregion

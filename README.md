@@ -236,6 +236,14 @@ handed out. With `websocketOrSSH` there is no registration over HTTPS. OCPI
 2.1.1 and 2.2.1 have no messages for all of this, and stay with HTTPS. Read once, at
 the start.
 
+A CPO that connects to this EMSP is known by the name it signs in with. A CPO
+this EMSP connects to does not say who it is: name its party at the connection,
+`"remoteNodeId": "DE-GEF"`, **Which node is there** on the page. What comes over
+that connection may change what belongs to this CPO, and nothing else. A
+connection that names no party is taken to be of the only CPO this EMSP knows. As
+soon as there are two, nothing is read or changed over it; only a card may still
+be asked about at the moment it is used.
+
 **2.3.0 like the others.** The library keeps the data of a CPO that pushes on
 2.3.0 apart from this EMSP's own parties, as it does on 2.2.1, so its
 locations, sessions and charge detail records are taken there too, and the
