@@ -402,10 +402,12 @@ namespace cloud.charging.open.EMSP.OCPI
         /// <summary>
         /// The EVSE a driver's start request names, among the locations the
         /// partners pushed on this version: by its EVSE id ("DE*GEF*E2*1"),
-        /// or by the uid its CPO gives it in OCPI.
+        /// or by the uid its CPO gives it in OCPI - of any partner, or of the
+        /// given one alone.
         /// </summary>
         public Boolean TryFindEVSE(String                               EVSE,
-                                   [NotNullWhen(true)] out EVSEPlace?   Place)
+                                   [NotNullWhen(true)] out EVSEPlace?   Place,
+                                   Party_Idv3?                          Of   = null)
         {
 
             Place = null;
@@ -432,6 +434,9 @@ namespace cloud.charging.open.EMSP.OCPI
                         !Party_Id.   TryParse(location.Value<String>("party_id")     ?? "", out var partyId)     ||
                         location.Value<String>("id")  is not { Length: > 0 } locationId ||
                         evse.    Value<String>("uid") is not { Length: > 0 } evseUId)
+                        continue;
+
+                    if (Of.HasValue && (countryCode != Of.Value.CountryCode || partyId != Of.Value.PartyId))
                         continue;
 
                     // The country of the location is ISO 3166-1 alpha-3 in OCPI, and

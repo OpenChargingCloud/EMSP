@@ -727,6 +727,19 @@ paper [Charging Tickets](https://github.com/OpenChargingTechnology/Whitepapers/t
 section 10, says the rest - what a station checks, and how a ticket reaches
 it over NFC or BLE.
 
+**Shown at a station, the phone offline.** A CPO whose station reaches it asks
+this EMSP in real time: OCPI's `POST tokens/{id}/authorize?type=APP_USER`, on
+2.2.1 and 2.3.0 - or the message `AuthorizeToken` over a line -, the ticket's id
+as the uid, and `charging_ticket` and `start_request` in Base64 beside
+`location_id` and `evse_uids`. The start request is of version 2, with the
+station's challenge, which the CPO checks. Allowed is one charge, for that CPO
+at the EVSE its holder signed for: asked again there, this EMSP answers with the
+same `authorization_reference`; asked anywhere else, or for a ticket that was
+started on already, with `NOT_ALLOWED`. The start is written down before it is
+allowed - `GET /api/v1/tickets/{id}` has it as `"authorized"` -, and the ticket is
+not started through this EMSP any more; its holder may stop the session here
+once the phone is online again. The paper's section 10.12 has every check.
+
 **The roots of the CPOs, for a phone offline.** The app proves a station's
 challenge by the root of its CPO, there and then, offline too; this EMSP
 hands out the roots of the CPOs it knows, to the apps of its accounts

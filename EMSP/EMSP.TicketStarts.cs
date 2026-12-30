@@ -173,7 +173,7 @@ namespace cloud.charging.open.EMSP
             if (WhyNotActive(User.Id.ToString()) is String notActive)
                 return Refused(notActive, TicketRefusal.Conflict);
 
-            if (!TryTicketOf(User, TicketId, Ticket, now, out var ticket, out var error))
+            if (!TryTicketOf(User.Id.ToString(), TicketId, Ticket, now, out var ticket, out var error))
                 return Refused(error);
 
             if (IssuedTickets.TryGet(ticket.IdText, out var issuedTicket) && issuedTicket.IsRevoked)
@@ -240,8 +240,17 @@ namespace cloud.charging.open.EMSP
                                      StartCommand:  commandId
                                  );
 
-            if (!TicketStarts.TrySet(record, out error))
-                return NotKept(error);
+            // A ticket allowed at a station is good for that charge alone.
+            lock (ticketUseLock)
+            {
+
+                if (IsStartedAtAStation(ticket.IdText))
+                    return Refused($"The ticket '{TicketId}' was started on at a station already: one ticket, one charge.", TicketRefusal.Conflict);
+
+                if (!TicketStarts.TrySet(record, out error))
+                    return NotKept(error);
+
+            }
 
             var tokenId        = Token_Id.Parse(token);
 
@@ -331,7 +340,7 @@ namespace cloud.charging.open.EMSP
 
             #region The ticket, the start, and the request
 
-            if (!TryTicketOf(User, TicketId, Ticket, now, out var ticket, out var error))
+            if (!TryTicketOf(User.Id.ToString(), TicketId, Ticket, now, out var ticket, out var error))
                 return Refused(error);
 
             if (!TicketStarts.TryGetByStart(TicketRequest.Digest(Start), out var record) ||
@@ -478,14 +487,15 @@ namespace cloud.charging.open.EMSP
         #endregion
 
 
-        #region (private) TryTicketOf(User, TicketId, Ticket, Now, out Decoded, out Error)
+        #region (private) TryTicketOf(Owner, TicketId, Ticket, Now, out Decoded, out Error)
 
         /// <summary>
         /// The ticket a start or a stop request came with: signed by this
         /// EMSP's ticket issuer, for this EMSP, the one the route names,
-        /// issued to whoever asks, and good now.
+        /// issued to whoever asks - or to anybody, where Owner is null: a CPO
+        /// asks -, and good now.
         /// </summary>
-        private Boolean TryTicketOf(IUser                                     User,
+        private Boolean TryTicketOf(String?                                   Owner,
                                     String                                    TicketId,
                                     Byte[]                                    Ticket,
                                     DateTimeOffset                            Now,
@@ -514,9 +524,11 @@ namespace cloud.charging.open.EMSP
             if (!String.Equals(ticket.IdText, TicketId, StringComparison.OrdinalIgnoreCase) ||
                 ticket.EMSP != TicketParty ||
                 !IssuedTickets.TryGet(ticket.IdText, out var issued) ||
-                !String.Equals(issued.Owner, User.Id.ToString(), StringComparison.OrdinalIgnoreCase))
+                (Owner is not null && !String.Equals(issued.Owner, Owner, StringComparison.OrdinalIgnoreCase)))
             {
-                Error = $"This EMSP issued you no ticket '{TicketId}'.";
+                Error = Owner is not null
+                            ? $"This EMSP issued you no ticket '{TicketId}'."
+                            : $"It is not the ticket '{TicketId}' of this EMSP.";
                 return false;
             }
 
@@ -545,12 +557,13 @@ namespace cloud.charging.open.EMSP
         /// <summary>
         /// A start or a stop request that names the ticket it came with, is
         /// signed by the ticket's key alone, and was made near this EMSP's
-        /// clock.
+        /// clock - which is not asked where Now is null: a station gave its
+        /// challenge instead.
         /// </summary>
         private static Boolean TryCheckRequest(TicketRequest                     Request,
                                                Byte[]                            TicketBytes,
                                                ChargingTicket                    Ticket,
-                                               DateTimeOffset                    Now,
+                                               DateTimeOffset?                   Now,
                                                [NotNullWhen(false)] out String?  Error)
         {
 
@@ -566,9 +579,9 @@ namespace cloud.charging.open.EMSP
                 return false;
             }
 
-            if ((Request.At - Now).Duration() > TicketRequest.ClockSkew)
+            if (Now is DateTimeOffset now && (Request.At - now).Duration() > TicketRequest.ClockSkew)
             {
-                Error = $"The request was made {Math.Abs((Request.At - Now).TotalMinutes):0} minutes from now, and is taken within {TicketRequest.ClockSkew.TotalMinutes:0}. Is the clock of the device that made it right?";
+                Error = $"The request was made {Math.Abs((Request.At - now).TotalMinutes):0} minutes from now, and is taken within {TicketRequest.ClockSkew.TotalMinutes:0}. Is the clock of the device that made it right?";
                 return false;
             }
 

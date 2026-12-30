@@ -128,6 +128,10 @@ namespace cloud.charging.open.EMSP.OCPI
             emspAPI.OnLocalTokenAuthorization             += (from, to, tokenStatus, locationReference, cancellationToken)
                                                                  => Task.FromResult(EMSP.AuthorizeTicketStart(Label, tokenStatus.Token.Id, from, locationReference));
 
+            // A charging ticket shown at a station: its id is none of the tokens.
+            emspAPI.OnUnknownTokenAuthorization           += (from, to, tokenId, tokenType, locationReference, beside, cancellationToken)
+                                                                 => Task.FromResult(AuthorizeTicket(from, to, tokenId, tokenType, locationReference, beside));
+
             WireEvents();
             SyncRemoteCPOs();
 
@@ -178,6 +182,52 @@ namespace cloud.charging.open.EMSP.OCPI
 
         #endregion
 
+
+        #region (private) AuthorizeTicket(From, To, TokenId, Type, Where, Beside)
+
+        /// <summary>
+        /// What this EMSP says of a charging ticket shown at a station, as this
+        /// version writes it - or null, where the token names no ticket.
+        /// </summary>
+        private V.EMSP_HTTPAPI.TokenAuthorization? AuthorizeTicket(Party_Idv3?         From,
+                                                                   Party_Idv3          To,
+                                                                   Token_Id            TokenId,
+                                                                   TokenType           Type,
+                                                                   LocationReference?  Where,
+                                                                   JObject?            Beside)
+        {
+
+            if (EMSP.AuthorizeTicketAtStation(this, TokenId, Type, From, Where, Beside) is not TicketAuthorization answer)
+                return null;
+
+            return new V.EMSP_HTTPAPI.TokenAuthorization(
+                       new V.AuthorizationInfo(
+                           answer.Allowed,
+                           new V.Token(
+                               To.CountryCode,
+                               To.PartyId,
+                               TokenId,
+                               Type,
+                               Contract_Id.Parse(answer.TicketId),
+                               EMSP.BusinessDetails.Name,
+                               answer.IsAllowed,
+                               WhitelistType.NEVER
+                           ),
+                           Where,
+                           answer.AuthRef is String authRef
+                               ? AuthorizationReference.Parse(authRef)
+                               : null,
+                           new DisplayText(
+                               Languages.en,
+                               answer.Why ?? "Charging allowed!"
+                           )
+                       ),
+                       null
+                   );
+
+        }
+
+        #endregion
 
         #region (private) WireEvents()
 

@@ -51,7 +51,7 @@ namespace cloud.charging.open.EMSP.Tests
     /// BLOCKED after it - and every request it refuses, and every start
     /// where a condition of the ticket does not hold.
     /// </summary>
-    public class TicketStartTests : AEMSPTests
+    public partial class TicketStartTests : AEMSPTests
     {
 
         #region Data

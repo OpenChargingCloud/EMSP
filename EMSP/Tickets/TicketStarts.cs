@@ -45,7 +45,7 @@ namespace cloud.charging.open.EMSP.Tickets
     /// <param name="Location">The location, as the CPO names it.</param>
     /// <param name="EVSE">The EVSE, as the CPO names it in OCPI (its uid).</param>
     /// <param name="StartedAt">When it was countersigned.</param>
-    /// <param name="State">"sent", "started", "refused", "failed", "stopped", "ended" or "expired".</param>
+    /// <param name="State">"sent", "started", "refused", "failed", "stopped", "ended" or "expired" - or "authorized", where a CPO was allowed to start on the ticket at its station: the token then is the ticket's id, and Start the SHA-256 of the start request as the station was shown it.</param>
     /// <param name="EndedAt">When its token was blocked, or null while it is good.</param>
     /// <param name="EVSEId">The EVSE as the start request names it ("DE*GEF*E1*1").</param>
     /// <param name="StartCommand">The command id of its START_SESSION, under which the CPO's CommandResult comes.</param>
